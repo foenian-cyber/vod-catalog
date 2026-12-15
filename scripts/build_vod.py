@@ -264,9 +264,26 @@ def extract_streams_from_text(text: str) -> list:
     ]
     for pat in patterns:
         for m in re.findall(pat, cleaned):
-            if is_valid_stream_url(m) and m not in found:
-                found.append(m)
+            clean_m = m.rstrip("\\").strip()
+            if is_valid_stream_url(clean_m) and clean_m not in found:
+                found.append(clean_m)
     return found
+
+
+def pick_best_movie_stream(streams: list) -> str:
+    if not streams:
+        return ""
+    for s in streams:
+        low = s.lower()
+        if "master.m3u8" in low and ("mykadri" in low or "storage" in low):
+            return s
+    for s in streams:
+        if "master.m3u8" in s.lower():
+            return s
+    for s in streams:
+        if ".m3u8" in s.lower():
+            return s
+    return streams[0]
 
 
 async def scrape_post(
@@ -326,17 +343,14 @@ async def scrape_post(
         if force_movie:
             meta["type"] = "movie"
 
-        # 1. Check inline HTML/scripts first for direct .m3u8 / .mp4 sources
         for s in extract_streams_from_text(html):
             add_stream(s)
 
-        # 2. Wait briefly for automatic episode.php / player init
         for _ in range(10):
             if captured_streams:
                 break
             await asyncio.sleep(0.4)
 
-        # 3. If still empty, trigger player container / play button or tab click
         if not captured_streams:
             try:
                 clicked_info = await page.evaluate("""() => {
@@ -368,7 +382,6 @@ async def scrape_post(
             except Exception:
                 pass
 
-        # 4. Inspect iframes (main page or nested player iframe) if still not captured
         if not captured_streams:
             for frame in page.frames:
                 if frame == page.main_frame:
@@ -394,9 +407,10 @@ async def scrape_post(
             return None
 
         if meta["type"] == "movie":
-            stream_u = captured_streams[0]
-            if not (meta["title_ka"] or meta["title_en"]):
+            stream_u = pick_best_movie_stream(captured_streams)
+            if not stream_u or not (meta["title_ka"] or meta["title_en"]):
                 return None
+            print(f"  [OK:movie] {meta['title_ka']} ({meta['year']}) -> {stream_u[:75]}...")
             return {
                 "type": "movie",
                 "title_ka": meta["title_ka"] or meta["title_en"],
@@ -603,6 +617,12 @@ async def main():
                 continue
             mk = movie_key(item)
             if mk and mk in seen_movies:
+                for idx_ex, ex_m in enumerate(movies):
+                    if movie_key(ex_m) == mk:
+                        old_u = (ex_m.get("stream_url") or "").lower()
+                        if (not old_u) or ("master.m3u8" not in old_u and ".mp4" not in old_u):
+                            movies[idx_ex] = item
+                        break
                 skipped_duplicates += 1
                 continue
             if mk:
