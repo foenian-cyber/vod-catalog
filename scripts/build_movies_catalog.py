@@ -346,10 +346,7 @@ def main() -> int:
     with open(INDEX_OUT, "wb") as f:
         f.write(json.dumps(index_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
-    # Keep docs/catalog.json lightweight & backwards-compatible (up to 200 movies + preserved series)
-    compat_list = all_movies[:200] + existing_series
-    with open(CATALOG_OUT, "wb") as f:
-        f.write(json.dumps(compat_list, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    # Keep docs/catalog.json untouched (read-only accumulator) to prevent any conflict
 
     state["total_runs"] = int(state.get("total_runs", 0)) + 1
     state["last_run_at"] = now_iso
