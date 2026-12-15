@@ -741,5 +741,65 @@
         }
       ]
     }
+  },
+  {
+    "type": "series",
+    "title_ka": "მეათე სამეფო",
+    "title_en": "The 10th Kingdom",
+    "year": "2000",
+    "genre": "სერიალი, სათავგადასავლო, ფანტასტიკა",
+    "description": "ზღაპრულ ცხრა სამეფოში ბოროტი დედოფალი ციხიდან თავისუფლდება და პრინცს ოქროსფერ რეტრივერად აქცევს. პრინცი მაგიური სარკის გავლით თანამედროვე ნიუ-იორკში - ე.წ. მეათე სამეფოში ხვდება და იქაურ მაცხოვრებლებს, ვირჯინიას და მის მამას, ტონის გაიცნობს. მათ ერთად უწევთ პარალელურ სამყაროში მოგზაურობა, რათა პრინცს ძველი სახე დაუბრუ…",
+    "poster": "https://image.tmdb.org/t/p/w500/aD5ISjx3AG1rygncAdv7eb8KYYo.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://content.jwplatform.com/videos/nPripu9l-eiRqX07Q.mp4"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://strg4.mykadri.net/storage-12/the-10th-kingdom_02-mp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://strg4.mykadri.net/storage-12/the-10th-kingdom_03-mp4/playlist.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "კამპუსის მძღოლები",
+    "title_en": "Campus Drivers",
+    "year": "2026",
+    "genre": "სერიალი, რომანტიკული, დრამა",
+    "description": "ლოისი ბელროუზის უნივერსიტეტში თავის შეყვარებულ მაქსთან ერთად ჩაირიცხება, მაგრამ გულისტკივილი მას ლეინთან, კამპუსის ყველაზე პოპულარული აპლიკაციის შემქმნელთან მიიყვანს. ლეინი მდიდარი ცუდი ბიჭია, რომელსაც სერიოზული ურთიერთობები არასდროს იზიდავდა, თუმცა იძულებითი თანაცხოვრება მათ შორის მოულოდნელ გრძნობებს აჩენს",
+    "poster": "https://image.tmdb.org/t/p/w500/br6TrAPctmobu6QM730sBEC18eH.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://content.jwplatform.com/videos/nPripu9l-eiRqX07Q.mp4"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-8/CampusDriversS01E021080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/CampusDriversS01E031080pGeomp4/playlist.m3u8"
+        }
+      ]
+    }
   }
 ]
