@@ -1,0 +1,69 @@
+[
+  {
+    "type": "series",
+    "title_ka": "ასვლა შოუ",
+    "title_en": "ASVLA SHOW",
+    "year": "2026",
+    "genre": "სერიალი, სათავგადასავლო",
+    "description": "უპრეცედენტო იუთუბ შოუ საქართველოში, სადაც 100 გამორჩეული მონაწილე პირველად გამოცდის საკუთარ შესაძლებლობებს 100 000 ლარის მოსაგებად. ძიება, პოვნა და თამაშში დარჩენისთვის ბრძოლა მუდმივად ცვალებად გარემოში, სადაც ყოველი გადაწყვეტილება მნიშვნელოვანია, შეცდომა კი შესაძლოა თამაშიდან გამოთიშვის მიზეზი გახდეს.",
+    "poster": "https://image.tmdb.org/t/p/w500/zU0htwkhNvBQdVSIKB9s6hgVeFK.jpg",
+    "quality": "4K",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-9/asvlashow_01mp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn3.justfile.store/storage-9/asvlashow_02-mp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-12/asvlashow_03-mp4/playlist.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "ამერიკული საშინელებათა ისტორია",
+    "title_en": "American Horror Story",
+    "year": "2011",
+    "genre": "სერიალი, საშინელება, ფანტასტიკა",
+    "description": "თერაპევტი ბენ ჰარმონი და მისი ცოლი ვივიენი გადადიან ახალ სახლში თავის ბავშვებთან ერთად, რომელიც მათთვის ახალია, თუმცა ერთი შეხედვით ახალი სახლი სინამდვილეში ძალიან ძვლია და არც ისეთი უწყინარია, როგორიც იგი ჩანს,",
+    "poster": "https://image.tmdb.org/t/p/w500/yCkPLQ10qKIUgRBXmQVVMF1h96d.jpg",
+    "quality": "SD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://strg3.mykadri.net/storage-3/American_Horror_Story_S01E01mp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://strg3.mykadri.net/storage-3/American_Horror_Story_S01E02mp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://strg3.mykadri.net/storage-3/American_Horror_Story_S01E03mp4/playlist.m3u8"
+        }
+      ],
+      "2": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://strg3.mykadri.net/storage-3/American_Horror_Story_S01E01mp4/720p/video.m3u8"
+        }
+      ]
+    }
+  }
+]
