@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - "docs/catalog.json"
       - "sources/**"
       - "scripts/build_movies_catalog.py"
 
@@ -46,7 +47,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/movies_index.json docs/movies_p*.json docs/catalog.json docs/movies_state.json
+          git add docs/movies_index.json docs/movies_p*.json docs/movies_state.json
           if git diff --cached --quiet; then
             echo "No catalog changes to commit."
             exit 0
