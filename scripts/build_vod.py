@@ -106,8 +106,8 @@ def is_valid_http_url(u: str) -> bool:
 
 def is_tv_direct_compatible_host(u: str) -> bool:
     """
-    Variant A filter: rejects strg*.mykadri.net storage hosts that fail on Smart TV / Android
-    due to incomplete SSL chains or Referer restrictions without touching Cloudflare Worker limits.
+    Variant A filter: rejects *.mykadri.net storage hosts (including strg* and cdn2)
+    that fail on Smart TV / Android direct playback without touching Cloudflare Worker limits.
     """
     try:
         host = (urlparse(u).hostname or "").strip().lower()
@@ -115,7 +115,7 @@ def is_tv_direct_compatible_host(u: str) -> bool:
         return False
     if not host:
         return False
-    if host.startswith("strg") and host.endswith(".mykadri.net"):
+    if host == "mykadri.net" or host.endswith(".mykadri.net"):
         return False
     return True
 
