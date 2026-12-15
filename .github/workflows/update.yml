@@ -1,0 +1,35 @@
+name: Auto-Update VOD Catalog
+
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4 playwright
+          playwright install chromium
+
+      - name: Build VOD M3U & JSON
+        run: python scripts/build_vod.py
+
+      - name: Commit & Push to GitHub Pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/vod.m3u docs/catalog.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update VOD catalog" && git push)
