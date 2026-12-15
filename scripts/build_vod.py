@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import ssl
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
@@ -157,6 +158,8 @@ async def fetch_capped_text(
                 chunks.append(chunk)
             raw = b"".join(chunks)
             return 200, raw.decode("utf-8", errors="replace")
+    except (aiohttp.ClientSSLError, ssl.SSLError):
+        return -1, ""
     except Exception:
         return 0, ""
 
@@ -173,8 +176,8 @@ async def inspect_stream_verdict(
 ) -> str:
     """
     Returns:
-      - 'valid': verified full-length stream
-      - 'decoy': verified 200 OK response whose manifest/file is < min_seconds or contains Peach/BBB decoy
+      - 'valid': verified full-length stream with valid TLS certificate chain
+      - 'decoy': verified 200 OK short/decoy stream OR invalid/incomplete SSL certificate chain
       - 'unknown': transient timeout, 429/503, or network error (never purge existing items on 'unknown')
     """
     if not is_valid_stream_url(stream_url):
@@ -198,10 +201,14 @@ async def inspect_stream_verdict(
                 if resp.status in (404, 410):
                     return "decoy"
                 return "unknown"
+        except (aiohttp.ClientSSLError, ssl.SSLError):
+            return "decoy"
         except Exception:
             return "unknown"
 
     status, body = await fetch_capped_text(session, stream_url, req_headers, MAX_MANIFEST_BYTES)
+    if status == -1:
+        return "decoy"
     if status != 200:
         return "unknown"
     if "#EXTM3U" not in body:
@@ -221,6 +228,8 @@ async def inspect_stream_verdict(
         sub_status, sub_body = await fetch_capped_text(
             session, sub_url, req_headers, MAX_MANIFEST_BYTES
         )
+        if sub_status == -1:
+            return "decoy"
         if sub_status != 200:
             return "unknown"
         if "#EXTM3U" not in sub_body:
@@ -892,7 +901,7 @@ async def main():
     purged_legacy = 0
 
     timeout_cfg = aiohttp.ClientTimeout(total=12, connect=6)
-    connector = aiohttp.TCPConnector(limit=16, ssl=False)
+    connector = aiohttp.TCPConnector(limit=16)
 
     async with aiohttp.ClientSession(timeout=timeout_cfg, connector=connector) as session:
         # 0. Incrementally purge any old 32-second decoy entries already saved in shards
