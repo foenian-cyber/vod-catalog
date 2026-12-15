@@ -1,7 +1,7 @@
 {
-  "next_page_movies": 25,
+  "next_page_movies": 37,
   "next_page_anime": 1,
-  "purge_cursor": 40,
+  "purge_cursor": 80,
   "series_purge_cursor": 0,
   "known_urls": [
     "https://mykadri.ai/12132-kaci-tomrit-qartulad.html",
@@ -176,9 +176,28 @@
     "https://mykadri.ai/11040-chven-angelozebi-ar-vart-qartulad-we-are-no-angels-qartulad.html",
     "https://mykadri.ai/11829-kapitani-fantastika-captain-fantastic.html",
     "https://mykadri.ai/10775-sheyvarebulebi-da-datvi-two-lovers-and-a-bear.html",
-    "https://mykadri.ai/10546-miwa-qartulad-land-qartulad.html"
+    "https://mykadri.ai/10546-miwa-qartulad-land-qartulad.html",
+    "https://mykadri.ai/10480-ifiqre-rogorc-mamakacma-2-qartulad-think-like-a-man-too-qartulad.html",
+    "https://mykadri.ai/1118-raindis-ambavi-qartulad-a-knights-tale-qartulad.html",
+    "https://mykadri.ai/10381-warsulis-achrdilebi-qartulad-shadow-man-qartulad.html",
+    "https://mykadri.ai/10289-gogona-obobis-qselshi-qartulad-the-girl-in-the-spiders-web-qartulad.html",
+    "https://mykadri.ai/10290-generlis-qalishvili-qartulad-the-generals-daughter-qartulad.html",
+    "https://mykadri.ai/10327-zita-da-gita-qartulad-seeta-and-geeta-qartulad.html",
+    "https://mykadri.ai/10206-keipop-demonebze-monadireebi-qartulad-kpop-demon-hunters-qartulad.html",
+    "https://mykadri.ai/9534-amerikuli-namcxvari-4-american-pie-presents-band-camp.html",
+    "https://mykadri.ai/10190-sibnele-qartulad-the-dark-qartulad.html",
+    "https://mykadri.ai/10189-mdzinare-mzetunaxavis-wyevla-qartulad-the-curse-of-sleeping-beauty-qartulad.html",
+    "https://mykadri.ai/10188-uneblie-taglitebi-qartulad-the-con-is-on-qartulad.html",
+    "https://mykadri.ai/10168-tavshesafari-qartulad-haven-qartulad.html",
+    "https://mykadri.ai/10172-magali-adgili-qartulad-higher-ground-qartulad.html",
+    "https://mykadri.ai/10170-mefis-mteli-amala-qartulad-all-the-kings-men-qartulad.html",
+    "https://mykadri.ai/10155-lideris-bavshvoba-qartulad-the-childhood-of-a-leader-qartulad.html",
+    "https://mykadri.ai/10151-msesxeblebi-qartulad-the-borrowers-qartulad.html",
+    "https://mykadri.ai/10105-bibliotekari-iudas-fialis-wyevla-qartulad-the-librarian-the-curse-of-the-judas-chalice-qartulad.html",
+    "https://mykadri.ai/10104-bibliotekari-dabruneba-solomon-mefis-magaroebshi-qartulad-the-librarian-return-to-king-solomons-mines-qartulad.html",
+    "https://mykadri.ai/10152-abezari-qartulad-the-bothersome-man-qartulad.html"
   ],
-  "last_run_at": "2026-12-15T20:18:51Z",
-  "total_movies": 173,
+  "last_run_at": "2026-12-15T20:56:56Z",
+  "total_movies": 192,
   "total_series": 0
 }
