@@ -310,6 +310,10 @@ def is_valid_stream_url(u: str) -> bool:
         bad in low
         for bad in (
             "preroll",
+            "asvlashow",
+            "asvla",
+            "as-cashout",
+            "pi-catfish",
             "cashout",
             "free cashouts",
             "statline",
@@ -317,6 +321,7 @@ def is_valid_stream_url(u: str) -> bool:
             "doubleclick",
             "peach",
             "big_buck_bunny",
+            "videos-cloudfront.jwpsrv.com",
         )
     ):
         return False
@@ -383,7 +388,8 @@ async def inspect_stream_verdict(
     session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
 ) -> tuple:
     """
-    Validates streams using the player's request profile (no Referer, Origin: https://msx.ottgeo.net).
+    Validates streams using the player's request profile (no Referer, Origin: https://msx.ottgeo.net)
+    with Referer fallback for kinolab.cc HLS origins and Range GET check for JWPlatform MP4 redirects.
     Returns (verdict, reason) where verdict is 'valid' | 'decoy' | 'unknown'.
     """
     if not is_valid_stream_url(stream_url):
@@ -392,17 +398,31 @@ async def inspect_stream_verdict(
         return "unknown", "dns_unresolved"
     low = stream_url.lower()
     if ".mp4" in low and ".m3u8" not in low:
+        range_headers = dict(PLAYER_STREAM_HEADERS)
+        range_headers["Range"] = "bytes=0-1023"
         try:
-            async with session.head(
-                stream_url, headers=PLAYER_STREAM_HEADERS, allow_redirects=True
+            async with session.get(
+                stream_url, headers=range_headers, allow_redirects=True
             ) as resp:
                 if resp.status in (200, 206):
                     final_u = str(resp.url)
                     if not await is_valid_http_url_async(final_u) or not is_tv_direct_compatible_host(final_u):
                         return "decoy", "redirect_blocked"
-                    cl = int(resp.headers.get("Content-Length") or "0")
-                    if cl > 0 and cl < 5 * 1024 * 1024:
-                        return "decoy", "mp4_too_small"
+                    # Check Content-Range total size (e.g. "bytes 0-1023/123456789") or Content-Length
+                    total_bytes = 0
+                    cr = resp.headers.get("Content-Range") or ""
+                    if "/" in cr:
+                        try:
+                            total_bytes = int(cr.split("/")[-1].strip())
+                        except ValueError:
+                            total_bytes = 0
+                    if total_bytes <= 0:
+                        try:
+                            total_bytes = int(resp.headers.get("Content-Length") or "0")
+                        except ValueError:
+                            total_bytes = 0
+                    if total_bytes > 0 and total_bytes < 5 * 1024 * 1024:
+                        return "decoy", f"mp4_too_small:{total_bytes}"
                     cors_tag = "cors_ok" if is_cors_allowed_for_player(resp.headers) else "no_cors"
                     return "valid", f"mp4_ok:{cors_tag}"
                 if resp.status in (401, 403, 404, 410):
@@ -421,6 +441,8 @@ async def inspect_stream_verdict(
             session, stream_url, PLAYER_REFERER_FALLBACK_HEADERS, MAX_MANIFEST_BYTES
         )
         if fb_status == 200 and "#EXTM3U" in fb_body:
+            if "peach" in fb_body.lower() or "big_buck_bunny" in fb_body.lower():
+                return "decoy", "sample_decoy"
             fb_cors_tag = "cors_ok" if fb_cors else "no_cors"
             if "#EXT-X-STREAM-INF" in fb_body:
                 fb_variants = [
@@ -437,12 +459,12 @@ async def inspect_stream_verdict(
                         dur = parse_m3u8_duration_seconds(fb_sub_body)
                         sub_tag = "cors_ok" if (fb_cors and fb_sub_cors) else "no_cors"
                         if dur >= min_seconds:
-                            return "decoy", f"strict_no_ref_http_{status}:{int(dur)}s:{sub_tag}"
+                            return "valid", f"kinolab_ref_variant_ok:{int(dur)}s:{sub_tag}"
                         return "decoy", f"short_dur:{int(dur)}s"
-                return "decoy", f"strict_no_ref_http_{status}:master:{fb_cors_tag}"
+                return "decoy", f"empty_ref_variants:{fb_cors_tag}"
             dur = parse_m3u8_duration_seconds(fb_body)
             if dur >= min_seconds:
-                return "decoy", f"strict_no_ref_http_{status}:{int(dur)}s:{fb_cors_tag}"
+                return "valid", f"kinolab_ref_media_ok:{int(dur)}s:{fb_cors_tag}"
             return "decoy", f"short_dur:{int(dur)}s"
     if status in (-1, 401, 403, 404, 410):
         return "decoy", f"manifest_ssl_or_http_{status}"
@@ -689,8 +711,8 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     }
 
 
-async def discover_kinolab_categories(session: aiohttp.ClientSession):
-    """Discovers live category URLs from kinolab.cc homepage with safe fallbacks."""
+async def discover_kinolab_categories(session: aiohttp.ClientSession, context=None):
+    """Discovers live category URLs from kinolab.cc homepage with Playwright fallback."""
     movies_url = MOVIES_CAT_URL
     anime_url = ANIME_CAT_URL
     series_map = dict(SERIES_CATEGORIES)
@@ -698,6 +720,20 @@ async def discover_kinolab_categories(session: aiohttp.ClientSession):
     status, html, _ = await fetch_capped_text_with_cors(
         session, f"{BASE_URL}/", HEADERS, MAX_MANIFEST_BYTES
     )
+    print(f"DIAG | home status={status} len={len(html)}", flush=True)
+    if (status != 200 or len(html) < 1500) and context is not None:
+        pg = await context.new_page()
+        try:
+            resp = await pg.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=25000)
+            await asyncio.sleep(2.0)
+            html = await pg.content()
+            status = resp.status if resp else 200
+            print(f"DIAG | home_pw status={status} len={len(html)}", flush=True)
+        except Exception as e:
+            print(f"DIAG | home_pw_err={e}", flush=True)
+        finally:
+            await pg.close()
+
     if status != 200 or not html:
         return movies_url, anime_url, series_map
 
@@ -762,9 +798,9 @@ def _is_kinolab_post_href(href: str) -> bool:
 
 
 async def get_paged_links_with_progress(
-    session: aiohttp.ClientSession, cat_url: str, start_page: int, max_pages: int
+    session: aiohttp.ClientSession, cat_url: str, start_page: int, max_pages: int, context=None
 ):
-    """Collects post URLs across paginated category pages starting from start_page."""
+    """Collects post URLs across paginated category pages with status logging and Playwright fallback."""
     results = []
     seen = set()
     base_clean = cat_url.rstrip("/")
@@ -774,19 +810,39 @@ async def get_paged_links_with_progress(
         status, html, _ = await fetch_capped_text_with_cors(
             session, page_url, HEADERS, MAX_MANIFEST_BYTES
         )
+        print(f"DIAG | cat_page url={page_url} status={status} len={len(html)}", flush=True)
+        if (status != 200 or len(html) < 1500) and context is not None:
+            pg = await context.new_page()
+            try:
+                resp = await pg.goto(page_url, wait_until="domcontentloaded", timeout=25000)
+                await asyncio.sleep(2.0)
+                html = await pg.content()
+                status = resp.status if resp else 200
+                print(f"DIAG | cat_page_pw url={page_url} status={status} len={len(html)}", flush=True)
+            except Exception as e:
+                print(f"DIAG | cat_page_pw_err url={page_url} err={e}", flush=True)
+            finally:
+                await pg.close()
         if status != 200 or not html:
             break
         soup = BeautifulSoup(html, "html.parser")
         page_found = 0
+        sample_hrefs = []
         for a in soup.select("a[href]"):
             raw_href = (a.get("href") or "").strip()
             if not raw_href or raw_href.startswith("#"):
                 continue
             href = urljoin(f"{BASE_URL}/", raw_href)
+            if len(sample_hrefs) < 6 and BASE_URL in href:
+                sample_hrefs.append(href)
             if _is_kinolab_post_href(href) and href not in seen:
                 seen.add(href)
                 results.append((page_num, href))
                 page_found += 1
+        print(
+            f"DIAG | cat_parsed url={page_url} found={page_found} sample={sample_hrefs[:4]}",
+            flush=True,
+        )
         if page_found == 0:
             break
     return results
@@ -1135,14 +1191,16 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
     def score(u: str) -> int:
         low = u.lower()
         s = 0
-        if "kinolab" in low or "justfile.store" in low or "cdn" in low:
-            s += 55
-        if "playlist.m3u8" in low or "master.m3u8" in low:
+        if "content.jwplatform.com/videos/" in low:
+            s += 90
+        elif "sorgfilmebi" in low or "kaifilmebi" in low or "kinolab" in low or "cdn" in low:
+            s += 65
+        if "playlist.m3u8" in low or "master.m3u8" in low or "output.m3u8" in low:
             s += 30
         elif ".m3u8" in low:
             s += 20
         elif ".mp4" in low:
-            s += 10
+            s += 15
         if "video.m3u8" in low:
             s -= 5
         return s
@@ -1183,6 +1241,9 @@ async def scrape_post(
         url = route.request.url
         if (
             "preroll" in url
+            or "asvlashow" in url
+            or "as-cashout" in url
+            or "pi-catfish" in url
             or "statline" in url
             or "doubleclick" in url
             or route.request.resource_type in ("image", "stylesheet", "font")
@@ -1361,6 +1422,82 @@ async def scrape_post(
                                     })
                     if ep_list:
                         seasons_out[str(season_num)] = ep_list
+            except Exception:
+                pass
+
+        if not seasons_out:
+            # Try opening the kinolab.cc "ეპიზოდები" drawer/menu and waiting for async DOM render
+            try:
+                toggled = await page.evaluate(r"""() => {
+                    const btns = Array.from(document.querySelectorAll('button, a, div, span'));
+                    const epToggle = btns.find(el => el.textContent && el.textContent.trim().includes('ეპიზოდები'));
+                    if (epToggle) {
+                        epToggle.click();
+                        return true;
+                    }
+                    return false;
+                }""")
+                if toggled:
+                    await asyncio.sleep(0.6)
+
+                ep_labels = await page.evaluate(r"""() => {
+                    const scopedRoot =
+                        document.querySelector('.jw-playlist, .episodes-list, .episode-list, .player-episodes, .seasons-box, .f-player, #player') ||
+                        document;
+                    const primaryNodes = Array.from(
+                        scopedRoot.querySelectorAll('[data-episode], .episode-item, .ep-item, .playlist-item, .jw-playlist-item')
+                    );
+                    const nodes = primaryNodes.length > 0
+                        ? primaryNodes
+                        : (scopedRoot !== document ? Array.from(scopedRoot.querySelectorAll('li, button')) : []);
+                    return nodes
+                        .map(n => (n.textContent || '').trim())
+                        .filter(t => t && t.length <= 48 && (/სერია|episode|\b\d+\b/i.test(t)))
+                        .slice(0, 40);
+                }""")
+                seen_ep_labels = []
+                for lbl in (ep_labels or []):
+                    if lbl not in seen_ep_labels:
+                        seen_ep_labels.append(lbl)
+                ep_list = []
+                for idx, ep_lbl in enumerate(seen_ep_labels[:max_episodes_per_season]):
+                    if idx == 0:
+                        first_u, _ = await pick_best_movie_stream(session, captured_streams)
+                        if first_u:
+                            ep_list.append({
+                                "episode": 1,
+                                "title": ep_lbl,
+                                "stream_url": first_u,
+                            })
+                        continue
+                    prev_len = len(captured_streams)
+                    clicked = await page.evaluate(f"""() => {{
+                        const scopedRoot =
+                            document.querySelector('.jw-playlist, .episodes-list, .episode-list, .player-episodes, .seasons-box, .f-player, #player') ||
+                            document;
+                        const epNodes = Array.from(
+                            scopedRoot.querySelectorAll('[data-episode], .episode-item, .ep-item, .playlist-item, .jw-playlist-item, li, button')
+                        );
+                        const target = epNodes.find(n => (n.textContent || '').trim() === {json.dumps(ep_lbl)});
+                        if (target) {{ target.click(); return true; }}
+                        return false;
+                    }}""")
+                    if clicked:
+                        for _ in range(10):
+                            if len(captured_streams) > prev_len:
+                                break
+                            await asyncio.sleep(0.35)
+                        if len(captured_streams) > prev_len:
+                            new_slice = captured_streams[prev_len:]
+                            cand_u, _ = await pick_best_movie_stream(session, new_slice)
+                            if cand_u:
+                                ep_list.append({
+                                    "episode": idx + 1,
+                                    "title": ep_lbl,
+                                    "stream_url": cand_u,
+                                })
+                if ep_list:
+                    seasons_out["1"] = ep_list
             except Exception:
                 pass
 
@@ -1580,30 +1717,30 @@ async def main():
         seen_movies = {movie_key(m): idx for idx, m in enumerate(movies) if movie_key(m)}
         seen_series = {series_key(s): idx for idx, s in enumerate(series) if series_key(s)}
 
-        movies_url, anime_url, series_cats = await discover_kinolab_categories(session)
-        print(
-            f"CATEGORIES | movies={movies_url} | anime={anime_url} | series={list(series_cats.values())}",
-            flush=True,
-        )
-
-        movie_candidates = await get_paged_links_with_progress(
-            session, movies_url, start_page_movies, MAX_PAGES_PER_CAT
-        )
-        anime_candidates = await get_paged_links_with_progress(
-            session, anime_url, start_page_anime, MAX_PAGES_PER_CAT
-        )
-
-        series_candidates = []
-        for _, cat_url in series_cats.items():
-            s_links = await get_paged_links_with_progress(session, cat_url, 1, 2)
-            series_candidates.extend([href for _, href in s_links])
-
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
                 args=["--disable-blink-features=AutomationControlled"],
             )
             context = await browser.new_context(user_agent=HEADERS["User-Agent"])
+
+            movies_url, anime_url, series_cats = await discover_kinolab_categories(session, context)
+            print(
+                f"CATEGORIES | movies={movies_url} | anime={anime_url} | series={list(series_cats.values())}",
+                flush=True,
+            )
+
+            movie_candidates = await get_paged_links_with_progress(
+                session, movies_url, start_page_movies, MAX_PAGES_PER_CAT, context
+            )
+            anime_candidates = await get_paged_links_with_progress(
+                session, anime_url, start_page_anime, MAX_PAGES_PER_CAT, context
+            )
+
+            series_candidates = []
+            for _, cat_url in series_cats.items():
+                s_links = await get_paged_links_with_progress(session, cat_url, 1, 2, context)
+                series_candidates.extend([href for _, href in s_links])
 
             # 1. Process ფილმები first and track exact consumed pages
             last_movie_page_touched = start_page_movies
