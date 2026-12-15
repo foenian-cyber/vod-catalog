@@ -2,7 +2,7 @@ name: Update VOD Catalog
 
 on:
   schedule:
-    - cron: "0 */4 * * *"
+    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
@@ -34,13 +34,14 @@ jobs:
 
       - name: Build catalog JSON
         env:
+          PYTHONUNBUFFERED: "1"
           CHUNK_SIZE: "1000"
           MAX_NEW_PER_RUN: "250"
           MAX_MOVIES: "20000"
           MAX_PAGES_PER_CAT: "5"
           MAX_SERIES_PER_RUN: "15"
           MAX_EPISODES_PER_SEASON: "20"
-        run: python scripts/build_vod.py
+        run: python -u scripts/build_vod.py
 
       - name: Commit and push updated docs
         run: |
@@ -51,5 +52,6 @@ jobs:
             echo "No changes in docs/; skipping commit."
           else
             git commit -m "chore: update VOD catalog ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git pull --rebase --autostash
             git push
           fi
