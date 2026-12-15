@@ -1,7 +1,7 @@
 {
-  "next_page_movies": 13,
+  "next_page_movies": 25,
   "next_page_anime": 1,
-  "purge_cursor": 0,
+  "purge_cursor": 40,
   "series_purge_cursor": 0,
   "known_urls": [
     "https://mykadri.ai/12132-kaci-tomrit-qartulad.html",
@@ -174,9 +174,11 @@
     "https://mykadri.ai/11889-goli-3-qarTulad-goal-iii-taking-on-the-world.html",
     "https://mykadri.ai/11119-arJentelis-mebage-the-gardener-of-argenteuil.html",
     "https://mykadri.ai/11040-chven-angelozebi-ar-vart-qartulad-we-are-no-angels-qartulad.html",
-    "https://mykadri.ai/11829-kapitani-fantastika-captain-fantastic.html"
+    "https://mykadri.ai/11829-kapitani-fantastika-captain-fantastic.html",
+    "https://mykadri.ai/10775-sheyvarebulebi-da-datvi-two-lovers-and-a-bear.html",
+    "https://mykadri.ai/10546-miwa-qartulad-land-qartulad.html"
   ],
-  "last_run_at": "2026-12-15T19:54:03Z",
-  "total_movies": 171,
+  "last_run_at": "2026-12-15T20:18:51Z",
+  "total_movies": 173,
   "total_series": 0
 }
