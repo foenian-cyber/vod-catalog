@@ -2,45 +2,44 @@ name: Update VOD Catalog
 
 on:
   schedule:
-    - cron: "0 */6 * * *" # ყოველ 6 საათში ერთხელ (UTC)
-  workflow_dispatch:       # ხელით გაშვების ღილაკი GitHub-დან
-
-permissions:
-  contents: write
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: vod-catalog-update
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          playwright install chromium
+          pip install aiohttp beautifulsoup4 playwright
+          playwright install --with-deps chromium
 
       - name: Build catalog JSON
         env:
           CHUNK_SIZE: "1000"
-          MAX_NEW_PER_RUN: "120"
+          MAX_NEW_PER_RUN: "250"
+          MAX_MOVIES: "20000"
           MAX_PAGES_PER_CAT: "5"
-          PURGE_CHECK_BATCH: "40"
+          MAX_SERIES_PER_RUN: "15"
+          MAX_EPISODES_PER_SEASON: "20"
         run: python scripts/build_vod.py
 
       - name: Commit and push updated docs
@@ -49,9 +48,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/
           if git diff --staged --quiet; then
-            echo "No changes in docs/ — skipping commit."
+            echo "No changes in docs/; skipping commit."
           else
-            git commit -m "chore(vod): update catalog [skip ci]"
-            git pull --rebase origin main
-            git push origin main
+            git commit -m "chore: update VOD catalog ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push
           fi
