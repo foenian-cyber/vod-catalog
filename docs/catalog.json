@@ -921,5 +921,79 @@
         }
       ]
     }
+  },
+  {
+    "type": "series",
+    "title_ka": "დალგლიში",
+    "title_en": "Dalgliesh",
+    "year": "2021",
+    "genre": "სერიალი, კრიმინალური, დეტექტივი",
+    "description": "მოგვითხრობს დალგლიშის კარიერაზე დანაშაულთან ბრძოლის სფეროში — 1970-იანი წლების ინგლისიდან დღემდე.",
+    "poster": "https://image.tmdb.org/t/p/w500/8pqCanIwJFehhZdP00gXE0qc9xc.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-6/Dalgliesh1x011080Geomp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-6/Dalgliesh1x021080Geomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-6/Dalgliesh1x031080Geomp4/playlist.m3u8"
+        }
+      ],
+      "2": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-6/Dalgliesh1x011080Geomp4/1080p/video.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "ფაუდა",
+    "title_en": "Fauda",
+    "year": "2015",
+    "genre": "სერიალი, საომარი, დრამა",
+    "description": "ფაუდა (იგივე ქაოსი) მოგვითხრობს ორი მხარის ამბავს ისრაელ- პალესტინის კონფლიქტში. ასახულია ისრაელის სპეც სამსახურის აგენტების ნადირობა ტერორისტებზე, კერძოდ, ერთ-ერთ მათგანზე აბუ-აჰმედზე, რომელიც ყოველთვის ახერხებს დაუსხლტეს მათ",
+    "poster": "https://image.tmdb.org/t/p/w500/bc6XIKP1TrnugYMzIIUz9YCL8VM.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/Fauda1x011080Geomp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/Fauda1x021080Geomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/Fauda1x031080Geomp4/playlist.m3u8"
+        }
+      ],
+      "2": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/Fauda1x011080Geomp4/1080p/video.m3u8"
+        }
+      ]
+    }
   }
 ]
