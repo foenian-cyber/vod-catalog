@@ -861,5 +861,65 @@
         }
       ]
     }
+  },
+  {
+    "type": "series",
+    "title_ka": "ავატარი: შვიდი თავშესაფარი",
+    "title_en": "Avatar: Seven Havens",
+    "year": "2026",
+    "genre": "სერიალი, ანიმაციური, სათავგადასავლო",
+    "description": "დამანგრეველი კატასტროფის შედეგად განადგურებულ სამყაროში, ახალგაზრდა მიწის მმართველი აღმოაჩენს, რომ ის კორას შემდეგ ახალი ავატარია. თუმცა, ამ სახიფათო ეპოქაში, ეს ტიტული მას კაცობრიობის გამანადგურებლად და არა მხსნელად აქცევს. მან და მისმა ტყუპისცალმა უნდა გამოავლინონ თავიანთი იდუმალი წარმოშობა და გადაარჩინონ შვიდი თავშ…",
+    "poster": "https://image.tmdb.org/t/p/w500/u62d0BPqsdv2TUDifcMmoePbHPL.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/AvatarSevenHavensS01E011080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/AvatarSevenHavensS01E021080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/AvatarSevenHavensS01E021080pGeomp4/1080p/video.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "ქერი",
+    "title_en": "Carrie",
+    "year": "2026",
+    "genre": "სერიალი, საშინელება, დრამა",
+    "description": "მამის მოულოდნელი გარდაცვალების შემდეგ, ზედმეტად მზრუნველი დედის მიერ იზოლირებულად აღზრდილი მოზარდი, ქერი უაიტი, საჯარო სკოლაში მიდის. იქ ის ბულინგთან დაკავშირებულ გახმაურებულ სკანდალში ეხვევა და საკუთარ თავში იდუმალ, ტელეკინეტიკურ ძალებს აღმოაჩენს.",
+    "poster": "https://image.tmdb.org/t/p/w500/baw2al7o6gvxgiJCTKdA4JG5SFc.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://strg4.mykadri.net/storage-12/carries01e011080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://strg4.mykadri.net/storage-12/carries01e021080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://strg4.mykadri.net/storage-12/carries01e021080pGeomp4/1080p/video.m3u8"
+        }
+      ]
+    }
   }
 ]
