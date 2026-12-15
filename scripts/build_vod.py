@@ -104,8 +104,24 @@ def is_valid_http_url(u: str) -> bool:
     return True
 
 
+def is_tv_direct_compatible_host(u: str) -> bool:
+    """
+    Variant A filter: rejects strg*.mykadri.net storage hosts that fail on Smart TV / Android
+    due to incomplete SSL chains or Referer restrictions without touching Cloudflare Worker limits.
+    """
+    try:
+        host = (urlparse(u).hostname or "").strip().lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host.startswith("strg") and host.endswith(".mykadri.net"):
+        return False
+    return True
+
+
 def is_valid_stream_url(u: str) -> bool:
-    if not is_valid_http_url(u):
+    if not is_valid_http_url(u) or not is_tv_direct_compatible_host(u):
         return False
     low = u.lower()
     if any(
@@ -192,7 +208,8 @@ async def inspect_stream_verdict(
         try:
             async with session.head(stream_url, headers=req_headers, allow_redirects=True) as resp:
                 if resp.status in (200, 206):
-                    if not is_valid_http_url(str(resp.url)):
+                    final_u = str(resp.url)
+                    if not is_valid_http_url(final_u) or not is_tv_direct_compatible_host(final_u):
                         return "decoy"
                     cl = int(resp.headers.get("Content-Length") or "0")
                     if cl > 0 and cl < 5 * 1024 * 1024:
@@ -370,7 +387,8 @@ async def purge_legacy_decoy_movies(
 ):
     """
     Incrementally audits existing movies in chunks so old 32-second Peach decoy clips
-    already stored in movies_p*.json are purged ONLY when confirmed 200 OK + short/decoy.
+    or TV-incompatible strg*.mykadri.net streams already stored in movies_p*.json
+    are purged when confirmed incompatible or short.
     Transient timeouts or 429/503 responses return 'unknown' and leave items intact.
     """
     if not movies or batch_size <= 0:
@@ -556,14 +574,10 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
     def score(u: str) -> int:
         low = u.lower()
         s = 0
-        if (
-            "strg" in low
-            or "cdn" in low
-            or "mykadri.net" in low
-            or "justfile.store" in low
-            or "mykadricdn.store" in low
-        ):
-            s += 50
+        if "justfile.store" in low or "mykadricdn.store" in low:
+            s += 60
+        elif "cdn" in low:
+            s += 45
         if "playlist.m3u8" in low or "master.m3u8" in low:
             s += 30
         elif ".m3u8" in low:
@@ -574,9 +588,9 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
             s -= 5
         return s
 
-    unique_candidates = list(dict.fromkeys(streams))
+    filtered_streams = [u for u in dict.fromkeys(streams) if is_tv_direct_compatible_host(u)]
     ordered = sorted(
-        enumerate(unique_candidates),
+        enumerate(filtered_streams),
         key=lambda idx_u: (score(idx_u[1]), -idx_u[0]),
         reverse=True,
     )
