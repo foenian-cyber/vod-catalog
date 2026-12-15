@@ -1,0 +1,55 @@
+name: Update Movies Catalog (Batch 500)
+
+on:
+  schedule:
+    # Runs every 2 hours (~12-18 min/month total — well within GitHub's 2,000 free min/month)
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "sources/**"
+      - "scripts/build_movies_catalog.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-movies-catalog
+  cancel-in-progress: true
+
+jobs:
+  build-movies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ingest up to 500 new unique movies & update catalog
+        env:
+          # Optional: authorized JSON/CSV/M3U feed URL (supports {page} pagination)
+          MOVIES_FEED_URL: ${{ secrets.MOVIES_FEED_URL }}
+          MAX_NEW_PER_RUN: "500"
+          MAX_MOVIES: "2000"
+          MAX_FILE_BYTES: "4194304"
+          MAX_PAGES_PER_RUN: "25"
+        run: |
+          python3 scripts/build_movies_catalog.py
+
+      - name: Commit and push only if catalog changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/movies.json docs/catalog.json docs/movies_state.json
+          if git diff --cached --quiet; then
+            echo "No catalog changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(vod): batch update movies catalog"
+          git push
