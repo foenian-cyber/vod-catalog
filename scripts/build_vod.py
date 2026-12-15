@@ -1,12 +1,14 @@
 import asyncio
 import glob
+import ipaddress
 import json
 import os
 import re
+import socket
 from datetime import datetime, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
-import requests
+import aiohttp
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 
@@ -41,13 +43,64 @@ MAX_PAGES_PER_CAT = int(os.environ.get("MAX_PAGES_PER_CAT", "5"))
 MAX_SERIES_PER_RUN = int(os.environ.get("MAX_SERIES_PER_RUN", "15"))
 MAX_EPISODES_PER_SEASON = int(os.environ.get("MAX_EPISODES_PER_SEASON", "20"))
 MIN_DURATION_SEC = int(os.environ.get("MIN_DURATION_SEC", "120"))
+PURGE_CHECK_BATCH = int(os.environ.get("PURGE_CHECK_BATCH", "40"))
+MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MB cap to prevent memory exhaustion
+
+
+def is_safe_public_host(hostname: str) -> bool:
+    if not hostname:
+        return False
+    host = hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(
+        (".localhost", ".local", ".internal", ".lan", ".home")
+    ):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+        if not infos:
+            return False
+        for info in infos:
+            addr = info[4][0]
+            ip = ipaddress.ip_address(addr)
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                return False
+    except Exception:
+        return False
+    return True
 
 
 def is_valid_http_url(u: str) -> bool:
     if not u or not isinstance(u, str):
         return False
     s = u.strip()
-    return s.startswith("http://") or s.startswith("https://")
+    try:
+        parsed = urlparse(s)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if not parsed.hostname or not is_safe_public_host(parsed.hostname):
+        return False
+    return True
 
 
 def is_valid_stream_url(u: str) -> bool:
@@ -84,67 +137,101 @@ def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
     return total
 
 
-def is_real_full_stream(stream_url: str, min_seconds: int = MIN_DURATION_SEC) -> bool:
-    if not is_valid_stream_url(stream_url):
-        return False
-    low = stream_url.lower()
-    if ".mp4" in low and ".m3u8" not in low:
-        return True
+async def fetch_capped_text(
+    session: aiohttp.ClientSession, url: str, headers: dict, max_bytes: int = MAX_MANIFEST_BYTES
+):
+    if not is_valid_http_url(url):
+        return 0, ""
     try:
-        req_headers = {
-            "User-Agent": HEADERS["User-Agent"],
-            "Referer": f"{BASE_URL}/",
-            "Origin": BASE_URL,
-        }
-        r = requests.get(stream_url, headers=req_headers, timeout=12)
-        if r.status_code != 200:
-            return False
-        body = r.text or ""
-        if "#EXTM3U" not in body:
-            return False
-        if "peach" in body.lower() or "big_buck_bunny" in body.lower():
-            return False
-        if "#EXT-X-STREAM-INF" in body:
-            variants = [
-                ln.strip()
-                for ln in body.splitlines()
-                if ln.strip() and not ln.strip().startswith("#")
-            ]
-            if not variants:
-                return False
-            sub_url = urljoin(stream_url, variants[0])
-            r2 = requests.get(sub_url, headers=req_headers, timeout=12)
-            if r2.status_code != 200:
-                return False
-            sub_body = r2.text or ""
-            if "peach" in sub_body.lower() or "big_buck_bunny" in sub_body.lower():
-                return False
-            dur = parse_m3u8_duration_seconds(sub_body)
-            return dur >= min_seconds
-        dur = parse_m3u8_duration_seconds(body)
-        return dur >= min_seconds
+        async with session.get(url, headers=headers, allow_redirects=True) as resp:
+            if resp.status != 200:
+                return resp.status, ""
+            if not is_valid_http_url(str(resp.url)):
+                return 403, ""
+            chunks = []
+            total = 0
+            async for chunk in resp.content.iter_chunked(16384):
+                total += len(chunk)
+                if total > max_bytes:
+                    return 413, ""
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+            return 200, raw.decode("utf-8", errors="replace")
     except Exception:
-        return False
+        return 0, ""
 
 
-def cap_description(text: str, limit: int = 320) -> str:
-    clean = re.sub(r"\s+", " ", (text or "").strip())
-    if len(clean) <= limit:
-        return clean
-    return clean[: limit - 1].rstrip() + "…"
+async def is_real_full_stream(
+    session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
+) -> bool:
+    verdict = await inspect_stream_verdict(session, stream_url, min_seconds)
+    return verdict == "valid"
 
 
-def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
-    for pic in soup.select("picture"):
-        for src in pic.select("source"):
-            srcset = src.get("srcset") or ""
-            for part in srcset.split(","):
-                cand = part.strip().split(" ")[0]
-                if "image.tmdb.org/t/p/" in cand:
-                    return re.sub(r"/t/p/w\d+/", "/t/p/w500/", cand)
-        img_tag = pic.select_one("img")
-        if img_tag:
-            s = img_tag.get("data-src") or img_tag.get("src") or ""
+async def inspect_stream_verdict(
+    session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
+) -> str:
+    """
+    Returns:
+      - 'valid': verified full-length stream
+      - 'decoy': verified 200 OK response whose manifest/file is < min_seconds or contains Peach/BBB decoy
+      - 'unknown': transient timeout, 429/503, or network error (never purge existing items on 'unknown')
+    """
+    if not is_valid_stream_url(stream_url):
+        return "decoy"
+    low = stream_url.lower()
+    req_headers = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Referer": f"{BASE_URL}/",
+        "Origin": BASE_URL,
+    }
+    if ".mp4" in low and ".m3u8" not in low:
+        try:
+            async with session.head(stream_url, headers=req_headers, allow_redirects=True) as resp:
+                if resp.status in (200, 206):
+                    if not is_valid_http_url(str(resp.url)):
+                        return "decoy"
+                    cl = int(resp.headers.get("Content-Length") or "0")
+                    if cl > 0 and cl < 5 * 1024 * 1024:
+                        return "decoy"
+                    return "valid"
+                if resp.status in (404, 410):
+                    return "decoy"
+                return "unknown"
+        except Exception:
+            return "unknown"
+
+    status, body = await fetch_capped_text(session, stream_url, req_headers, MAX_MANIFEST_BYTES)
+    if status != 200:
+        return "unknown"
+    if "#EXTM3U" not in body:
+        return "decoy"
+    if "peach" in body.lower() or "big_buck_bunny" in body.lower():
+        return "decoy"
+
+    if "#EXT-X-STREAM-INF" in body:
+        variants = [
+            ln.strip()
+            for ln in body.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not variants:
+            return "decoy"
+        sub_url = urljoin(stream_url, variants[0])
+        sub_status, sub_body = await fetch_capped_text(
+            session, sub_url, req_headers, MAX_MANIFEST_BYTES
+        )
+        if sub_status != 200:
+            return "unknown"
+        if "#EXTM3U" not in sub_body:
+            return "decoy"
+        if "peach" in sub_body.lower() or "big_buck_bunny" in sub_body.lower():
+            return "decoy"
+        dur = parse_m3u8_duration_seconds(sub_body)
+        return "valid" if dur >= min_seconds else "decoy"
+
+    dur = parse_m3u8_duration_seconds(body)
+    return "valid" if dur >= min_seconds else "decoy"
             if "image.tmdb.org/t/p/" in s:
                 return re.sub(r"/t/p/w\d+/", "/t/p/w500/", s)
 
@@ -230,6 +317,7 @@ def load_existing_data(docs_dir: str = "docs"):
     state = {
         "next_page_movies": 1,
         "next_page_anime": 1,
+        "purge_cursor": 0,
         "last_run_at": None,
         "total_movies": len(movies_by_key),
         "total_series": len(series_by_key),
@@ -248,27 +336,71 @@ def load_existing_data(docs_dir: str = "docs"):
     return list(movies_by_key.values()), list(series_by_key.values()), state
 
 
-def get_paged_links(cat_url: str, start_page: int, num_pages: int):
+async def purge_legacy_decoy_movies(
+    session: aiohttp.ClientSession, movies: list, state: dict, batch_size: int = PURGE_CHECK_BATCH
+):
+    """
+    Incrementally audits existing movies in chunks so old 32-second Peach decoy clips
+    already stored in movies_p*.json are purged ONLY when confirmed 200 OK + short/decoy.
+    Transient timeouts or 429/503 responses return 'unknown' and leave items intact.
+    """
+    if not movies or batch_size <= 0:
+        return movies, 0
+
+    total = len(movies)
+    cursor = int(state.get("purge_cursor") or 0)
+    if cursor < 0 or cursor >= total:
+        cursor = 0
+
+    end_idx = min(total, cursor + batch_size)
+    indices_to_check = list(range(cursor, end_idx))
+
+    sem = asyncio.Semaphore(8)
+
+    async def verify_idx(idx: int):
+        async with sem:
+            u = (movies[idx].get("stream_url") or "").strip()
+            verdict = await inspect_stream_verdict(session, u, MIN_DURATION_SEC)
+            return idx, verdict
+
+    results = await asyncio.gather(*(verify_idx(i) for i in indices_to_check))
+    bad_indices = {idx for idx, verdict in results if verdict == "decoy"}
+
+    if bad_indices:
+        cleaned = [m for i, m in enumerate(movies) if i not in bad_indices]
+    else:
+        cleaned = movies
+
+    removed_count = len(bad_indices)
+    next_cursor = end_idx - removed_count
+    state["purge_cursor"] = next_cursor if next_cursor < len(cleaned) else 0
+    return cleaned, removed_count
+
+
+async def get_paged_links_with_progress(
+    session: aiohttp.ClientSession, cat_url: str, start_page: int, num_pages: int
+):
+    """
+    Fetches category pages asynchronously and returns [(page_num, post_url), ...]
+    so pagination cursor advances only through pages actually consumed.
+    """
     collected = []
     seen = set()
     for offset in range(num_pages):
         page_num = start_page + offset
         target = cat_url if page_num <= 1 else urljoin(cat_url.rstrip("/") + "/", f"page/{page_num}/")
-        try:
-            r = requests.get(target, headers=HEADERS, timeout=15)
-            if r.status_code != 200:
-                break
-            soup = BeautifulSoup(r.text, "html.parser")
-            found_on_page = 0
-            for a in soup.select("article.poster-card a.card-media-link"):
-                href = a.get("href")
-                if href and href not in seen:
-                    seen.add(href)
-                    collected.append(href)
-                    found_on_page += 1
-            if found_on_page == 0:
-                break
-        except Exception:
+        status, html = await fetch_capped_text(session, target, HEADERS, MAX_MANIFEST_BYTES)
+        if status != 200 or not html:
+            break
+        soup = BeautifulSoup(html, "html.parser")
+        found_on_page = 0
+        for a in soup.select("article.poster-card a.card-media-link"):
+            href = a.get("href")
+            if href and href not in seen and is_valid_http_url(href):
+                seen.add(href)
+                collected.append((page_num, href))
+                found_on_page += 1
+        if found_on_page == 0:
             break
     return collected
 
@@ -324,8 +456,8 @@ def parse_metadata(html: str, post_url: str, default_category: str = "movies") -
 def parse_episode_php_json(body_text: str) -> list:
     """
     Parse structured JSON from episode.php:
-    e.g. [{"label": "ქართული", "sources": [{"label": "720p", "type": "hls", "file": "https://.../playlist.m3u8"}]}]
-    Returns ranked list of stream URLs prioritizing Georgian audio and highest resolution (1080p > 720p > 480p).
+    [{"label": "ქართული", "sources": [{"label": "720p", "type": "hls", "file": "https://.../playlist.m3u8"}]}]
+    Prioritizes Georgian audio and highest resolution (1080p > 720p > 480p).
     """
     scored_urls = []
     try:
@@ -388,7 +520,7 @@ def extract_streams_from_text(text: str) -> list:
     return found
 
 
-def pick_best_movie_stream(streams: list) -> str:
+async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) -> str:
     if not streams:
         return ""
 
@@ -408,20 +540,20 @@ def pick_best_movie_stream(streams: list) -> str:
         return s
 
     unique_candidates = list(dict.fromkeys(streams))
-    # Preserve episode.php language/quality priority while boosting known storage hosts
     ordered = sorted(
         enumerate(unique_candidates),
         key=lambda idx_u: (score(idx_u[1]), -idx_u[0]),
         reverse=True,
     )
     for _, cand in ordered:
-        if is_real_full_stream(cand, MIN_DURATION_SEC):
+        if await is_real_full_stream(session, cand, MIN_DURATION_SEC):
             return cand
     return ""
 
 
 async def scrape_post(
     context,
+    session: aiohttp.ClientSession,
     post_url: str,
     max_episodes_per_season: int = 20,
     item_category: str = "movies",
@@ -544,7 +676,7 @@ async def scrape_post(
             return None
 
         if meta["type"] == "movie":
-            stream_u = pick_best_movie_stream(captured_streams)
+            stream_u = await pick_best_movie_stream(session, captured_streams)
             if not stream_u or not (meta["title_ka"] or meta["title_en"]):
                 print(
                     f"  [REJECT_SHORT_OR_DECOY:{item_category}] {meta['title_ka']} | candidates={len(captured_streams)}"
@@ -576,7 +708,7 @@ async def scrape_post(
                     for idx, ep in enumerate(episodes[:max_episodes_per_season]):
                         ep_title = ep.get("title") or f"სერია {idx + 1}"
                         if s_idx == 0 and idx == 0:
-                            first_u = pick_best_movie_stream(captured_streams)
+                            first_u = await pick_best_movie_stream(session, captured_streams)
                             if first_u:
                                 ep_list.append({
                                     "episode": idx + 1,
@@ -598,7 +730,7 @@ async def scrape_post(
                                 await asyncio.sleep(0.3)
                             if len(captured_streams) > prev_len:
                                 new_slice = captured_streams[prev_len:]
-                                cand_u = pick_best_movie_stream(new_slice)
+                                cand_u = await pick_best_movie_stream(session, new_slice)
                                 if cand_u:
                                     ep_list.append({
                                         "episode": idx + 1,
@@ -611,7 +743,7 @@ async def scrape_post(
                 pass
 
         if not seasons_out:
-            valid_first = pick_best_movie_stream(captured_streams)
+            valid_first = await pick_best_movie_stream(session, captured_streams)
             if valid_first:
                 seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": valid_first}]
 
@@ -721,18 +853,9 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
 
 async def main():
     movies, series, state = load_existing_data("docs")
-    seen_movies = {movie_key(m) for m in movies}
-    seen_series = {series_key(s) for s in series}
 
     start_page_movies = max(1, int(state.get("next_page_movies") or 1))
     start_page_anime = max(1, int(state.get("next_page_anime") or 1))
-
-    movie_candidates = get_paged_links(MOVIES_CAT_URL, start_page_movies, MAX_PAGES_PER_CAT)
-    anime_candidates = get_paged_links(ANIME_CAT_URL, start_page_anime, MAX_PAGES_PER_CAT)
-
-    series_candidates = []
-    for _, cat_url in SERIES_CATEGORIES.items():
-        series_candidates.extend(get_paged_links(cat_url, 1, 2))
 
     new_movies_added = 0
     new_anime_added = 0
@@ -740,93 +863,142 @@ async def main():
     skipped_duplicates = 0
     no_stream_movies = 0
     no_stream_anime = 0
+    purged_legacy = 0
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled"],
+    timeout_cfg = aiohttp.ClientTimeout(total=12, connect=6)
+    connector = aiohttp.TCPConnector(limit=16, ssl=False)
+
+    async with aiohttp.ClientSession(timeout=timeout_cfg, connector=connector) as session:
+        # 0. Incrementally purge any old 32-second decoy entries already saved in shards
+        movies, purged_legacy = await purge_legacy_decoy_movies(
+            session, movies, state, PURGE_CHECK_BATCH
         )
-        context = await browser.new_context(user_agent=HEADERS["User-Agent"])
+        seen_movies = {movie_key(m) for m in movies}
+        seen_series = {series_key(s) for s in series}
 
-        for link in movie_candidates:
-            if new_movies_added >= MAX_NEW_MOVIES_PER_RUN or len(movies) >= MAX_MOVIES:
-                break
-            item = await scrape_post(
-                context,
-                link,
-                MAX_EPISODES_PER_SEASON,
-                item_category="movies",
-                force_movie=True,
+        movie_candidates = await get_paged_links_with_progress(
+            session, MOVIES_CAT_URL, start_page_movies, MAX_PAGES_PER_CAT
+        )
+        anime_candidates = await get_paged_links_with_progress(
+            session, ANIME_CAT_URL, start_page_anime, MAX_PAGES_PER_CAT
+        )
+
+        series_candidates = []
+        for _, cat_url in SERIES_CATEGORIES.items():
+            s_links = await get_paged_links_with_progress(session, cat_url, 1, 2)
+            series_candidates.extend([href for _, href in s_links])
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"],
             )
-            if not item:
-                no_stream_movies += 1
-                continue
-            mk = movie_key(item)
-            if mk and mk in seen_movies:
-                for idx_ex, ex_m in enumerate(movies):
-                    if movie_key(ex_m) == mk:
-                        old_u = (ex_m.get("stream_url") or "").lower()
-                        if (not old_u) or ("master.m3u8" not in old_u and "playlist.m3u8" not in old_u and ".mp4" not in old_u):
+            context = await browser.new_context(user_agent=HEADERS["User-Agent"])
+
+            # 1. Process ფილმები first and track exact consumed pages
+            last_movie_page_touched = start_page_movies
+            movies_exhausted_all_candidates = True
+            for page_num, link in movie_candidates:
+                if new_movies_added >= MAX_NEW_MOVIES_PER_RUN or len(movies) >= MAX_MOVIES:
+                    movies_exhausted_all_candidates = False
+                    break
+                last_movie_page_touched = page_num
+                item = await scrape_post(
+                    context,
+                    session,
+                    link,
+                    MAX_EPISODES_PER_SEASON,
+                    item_category="movies",
+                    force_movie=True,
+                )
+                if not item:
+                    no_stream_movies += 1
+                    continue
+                mk = movie_key(item)
+                if mk and mk in seen_movies:
+                    for idx_ex, ex_m in enumerate(movies):
+                        if movie_key(ex_m) == mk:
                             movies[idx_ex] = item
-                        break
-                skipped_duplicates += 1
-                continue
-            if mk:
-                seen_movies.add(mk)
-                movies.append(item)
-                new_movies_added += 1
-
-        for link in anime_candidates:
-            if new_anime_added >= MAX_NEW_ANIME_PER_RUN or len(movies) >= MAX_MOVIES:
-                break
-            item = await scrape_post(
-                context,
-                link,
-                MAX_EPISODES_PER_SEASON,
-                item_category="anime",
-                force_movie=True,
-            )
-            if not item:
-                no_stream_anime += 1
-                continue
-            mk = movie_key(item)
-            if mk and mk in seen_movies:
-                skipped_duplicates += 1
-                continue
-            if mk:
-                seen_movies.add(mk)
-                movies.append(item)
-                new_anime_added += 1
-
-        for link in series_candidates:
-            if new_series_added >= MAX_SERIES_PER_RUN:
-                break
-            item = await scrape_post(
-                context,
-                link,
-                MAX_EPISODES_PER_SEASON,
-                item_category="series",
-                force_movie=False,
-            )
-            if item and item.get("type") == "series":
-                sk = series_key(item)
-                if sk and sk in seen_series:
+                            break
                     skipped_duplicates += 1
                     continue
-                if sk:
-                    seen_series.add(sk)
-                    series.append(item)
-                    new_series_added += 1
+                if mk:
+                    seen_movies.add(mk)
+                    movies.append(item)
+                    new_movies_added += 1
 
-        await browser.close()
+            # 2. Process ანიმეები separately and track exact consumed pages
+            last_anime_page_touched = start_page_anime
+            anime_exhausted_all_candidates = True
+            for page_num, link in anime_candidates:
+                if new_anime_added >= MAX_NEW_ANIME_PER_RUN or len(movies) >= MAX_MOVIES:
+                    anime_exhausted_all_candidates = False
+                    break
+                last_anime_page_touched = page_num
+                item = await scrape_post(
+                    context,
+                    session,
+                    link,
+                    MAX_EPISODES_PER_SEASON,
+                    item_category="anime",
+                    force_movie=True,
+                )
+                if not item:
+                    no_stream_anime += 1
+                    continue
+                mk = movie_key(item)
+                if mk and mk in seen_movies:
+                    skipped_duplicates += 1
+                    continue
+                if mk:
+                    seen_movies.add(mk)
+                    movies.append(item)
+                    new_anime_added += 1
 
-    state["next_page_movies"] = start_page_movies + MAX_PAGES_PER_CAT if movie_candidates else 1
-    state["next_page_anime"] = start_page_anime + MAX_PAGES_PER_CAT if anime_candidates else 1
+            # 3. Process TV series into catalog.json
+            for link in series_candidates:
+                if new_series_added >= MAX_SERIES_PER_RUN:
+                    break
+                item = await scrape_post(
+                    context,
+                    session,
+                    link,
+                    MAX_EPISODES_PER_SEASON,
+                    item_category="series",
+                    force_movie=False,
+                )
+                if item and item.get("type") == "series":
+                    sk = series_key(item)
+                    if sk and sk in seen_series:
+                        skipped_duplicates += 1
+                        continue
+                    if sk:
+                        seen_series.add(sk)
+                        series.append(item)
+                        new_series_added += 1
+
+            await browser.close()
+
+    if not movie_candidates:
+        state["next_page_movies"] = 1
+    elif movies_exhausted_all_candidates:
+        state["next_page_movies"] = last_movie_page_touched + 1
+    else:
+        state["next_page_movies"] = last_movie_page_touched
+
+    if not anime_candidates:
+        state["next_page_anime"] = 1
+    elif anime_exhausted_all_candidates:
+        state["next_page_anime"] = last_anime_page_touched + 1
+    else:
+        state["next_page_anime"] = last_anime_page_touched
+
     state.pop("next_page", None)
 
     total_movies, total_shards = write_shards_and_index(movies, series, state, "docs")
     print(
-        f"SUMMARY | New movies (ფილმები): +{new_movies_added} (no_stream={no_stream_movies}, next_p={state['next_page_movies']}) | "
+        f"SUMMARY | Purged legacy decoys: -{purged_legacy} (purge_cursor={state['purge_cursor']}) | "
+        f"New movies (ფილმები): +{new_movies_added} (no_stream={no_stream_movies}, next_p={state['next_page_movies']}) | "
         f"New anime (ანიმეები): +{new_anime_added} (no_stream={no_stream_anime}, next_p={state['next_page_anime']}) | "
         f"New series: +{new_series_added} | Skipped duplicates: {skipped_duplicates} | "
         f"Total items in shards: {total_movies} | Total shards: {total_shards}"
