@@ -232,6 +232,26 @@ async def inspect_stream_verdict(
 
     dur = parse_m3u8_duration_seconds(body)
     return "valid" if dur >= min_seconds else "decoy"
+
+
+def cap_description(text: str, limit: int = 320) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= limit:
+        return clean
+    return clean[: limit - 1].rstrip() + "…"
+
+
+def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
+    for pic in soup.select("picture"):
+        for src in pic.select("source"):
+            srcset = src.get("srcset") or ""
+            for part in srcset.split(","):
+                cand = part.strip().split(" ")[0]
+                if "image.tmdb.org/t/p/" in cand:
+                    return re.sub(r"/t/p/w\d+/", "/t/p/w500/", cand)
+        img_tag = pic.select_one("img")
+        if img_tag:
+            s = img_tag.get("data-src") or img_tag.get("src") or ""
             if "image.tmdb.org/t/p/" in s:
                 return re.sub(r"/t/p/w\d+/", "/t/p/w500/", s)
 
@@ -527,7 +547,13 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
     def score(u: str) -> int:
         low = u.lower()
         s = 0
-        if "strg" in low or "mykadri.net" in low or "justfile.store" in low or "mykadricdn.store" in low:
+        if (
+            "strg" in low
+            or "cdn" in low
+            or "mykadri.net" in low
+            or "justfile.store" in low
+            or "mykadricdn.store" in low
+        ):
             s += 50
         if "playlist.m3u8" in low or "master.m3u8" in low:
             s += 30
