@@ -7,14 +7,16 @@ import os
 import re
 import socket
 import ssl
+import struct
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
+from aiohttp.abc import AbstractResolver
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 
-BASE_URL = "https://mykadri.ai"
+BASE_URL = "https://kinolab.cc"
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -29,13 +31,19 @@ PLAYER_STREAM_HEADERS = {
     "User-Agent": HEADERS["User-Agent"],
     "Origin": "https://msx.ottgeo.net",
 }
+PLAYER_REFERER_FALLBACK_HEADERS = {
+    "User-Agent": HEADERS["User-Agent"],
+    "Referer": f"{BASE_URL}/",
+    "Origin": BASE_URL,
+}
 
-MOVIES_CAT_URL = f"{BASE_URL}/filmebiqartulad/"
+# Primary category URLs (auto-refined from homepage navigation when available)
+MOVIES_CAT_URL = f"{BASE_URL}/filmebi/"
 ANIME_CAT_URL = f"{BASE_URL}/anime/"
 
 SERIES_CATEGORIES = {
-    "სერიალები": f"{BASE_URL}/serialebi_qartulad/",
-    "თურქული სერიალები": f"{BASE_URL}/turquli-serialebi-qartulad/",
+    "სერიალები": f"{BASE_URL}/serialebi/",
+    "თურქული სერიალები": f"{BASE_URL}/turquli-serialebi/",
 }
 
 CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "1000"))
@@ -57,23 +65,15 @@ MIN_DURATION_SEC = int(os.environ.get("MIN_DURATION_SEC", "120"))
 PURGE_CHECK_BATCH = int(os.environ.get("PURGE_CHECK_BATCH", "40"))
 SERIES_PURGE_BATCH = int(os.environ.get("SERIES_PURGE_BATCH", "12"))
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MB cap to prevent memory exhaustion
+PUBLIC_DNS_SERVERS = ("1.1.1.1", "8.8.8.8")
 _DNS_HOST_CACHE = {}
 
 
-def is_safe_public_host(hostname: str) -> bool:
-    """Validates that a host resolves only to public IP addresses (SSRF protection)."""
-    if not hostname:
-        return False
-    host = hostname.strip().lower().rstrip(".")
-    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(
-        (".localhost", ".local", ".internal", ".lan", ".home")
-    ):
-        return False
-    if host in _DNS_HOST_CACHE:
-        return _DNS_HOST_CACHE[host]
+def _is_public_ip_str(addr: str) -> bool:
+    """Returns True only if addr parses as a non-private, non-loopback, non-reserved IP."""
     try:
-        ip = ipaddress.ip_address(host)
-        res = not (
+        ip = ipaddress.ip_address(addr)
+        return not (
             ip.is_private
             or ip.is_loopback
             or ip.is_link_local
@@ -81,37 +81,189 @@ def is_safe_public_host(hostname: str) -> bool:
             or ip.is_reserved
             or ip.is_unspecified
         )
-        _DNS_HOST_CACHE[host] = res
-        return res
     except ValueError:
-        pass
+        return False
+
+
+def _ip_socket_family(addr: str):
+    """Returns socket.AF_INET6 for IPv6 or socket.AF_INET for IPv4 addresses."""
+    try:
+        ip = ipaddress.ip_address(addr)
+        return socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+    except ValueError:
+        return socket.AF_INET
+
+
+def _is_literal_non_public_host(hostname: str) -> bool:
+    """Fast synchronous check for localhost, private domains, and non-public IP literals (0 network I/O)."""
+    if not hostname:
+        return True
+    host = hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(
+        (".localhost", ".local", ".internal", ".lan", ".home")
+    ):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+    except ValueError:
+        return False
+
+
+def _query_dns_a_records(hostname: str, dns_server: str, timeout_sec: float = 2.0) -> list:
+    """Sends a minimal raw UDP DNS A-record query to dns_server without external dependencies."""
+    labels = [lbl.encode("ascii", errors="ignore") for lbl in hostname.split(".") if lbl]
+    if not labels:
+        return []
+    qname = b"".join(bytes([len(lbl)]) + lbl for lbl in labels) + b"\x00"
+    txid = os.urandom(2)
+    header = txid + struct.pack("!HHHH", 0x0100, 1, 0, 0, 0)
+    packet = header + qname + struct.pack("!HH", 1, 1)  # QTYPE=A (1), QCLASS=IN (1)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(timeout_sec)
+    ips = []
+    try:
+        sock.sendto(packet, (dns_server, 53))
+        data, _ = sock.recvfrom(2048)
+        if len(data) < 12 or data[:2] != txid:
+            return []
+        _, flags, qdcount, ancount, _, _ = struct.unpack("!HHHHHH", data[:12])
+        if (flags & 0x000F) != 0 or ancount == 0:
+            return []
+        offset = 12
+        for _ in range(qdcount):
+            while offset < len(data) and data[offset] != 0:
+                if (data[offset] & 0xC0) == 0xC0:
+                    offset += 2
+                    break
+                offset += 1 + data[offset]
+            else:
+                offset += 1
+            offset += 4
+        for _ in range(ancount):
+            if offset + 10 > len(data):
+                break
+            if (data[offset] & 0xC0) == 0xC0:
+                offset += 2
+            else:
+                while offset < len(data) and data[offset] != 0:
+                    offset += 1 + data[offset]
+                offset += 1
+            if offset + 10 > len(data):
+                break
+            rtype, rclass, _, rdlen = struct.unpack("!HHIH", data[offset : offset + 10])
+            offset += 10
+            if offset + rdlen > len(data):
+                break
+            if rtype == 1 and rclass == 1 and rdlen == 4:
+                ip_str = socket.inet_ntoa(data[offset : offset + 4])
+                if _is_public_ip_str(ip_str) and ip_str not in ips:
+                    ips.append(ip_str)
+            offset += rdlen
+    except Exception:
+        return []
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+    return ips
+
+
+def resolve_public_ips(hostname: str) -> list:
+    """Resolves public IPv4 addresses via system resolver with 1.1.1.1 / 8.8.8.8 fallback."""
+    if not hostname:
+        return []
+    host = hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(
+        (".localhost", ".local", ".internal", ".lan", ".home")
+    ):
+        return []
+    if _is_public_ip_str(host):
+        return [host]
+    if host in _DNS_HOST_CACHE:
+        return list(_DNS_HOST_CACHE[host])
+
+    resolved = []
     try:
         infos = socket.getaddrinfo(host, None)
-        if not infos:
-            _DNS_HOST_CACHE[host] = False
-            return False
         for info in infos:
             addr = info[4][0]
-            ip = ipaddress.ip_address(addr)
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-                or ip.is_unspecified
-            ):
-                _DNS_HOST_CACHE[host] = False
-                return False
+            if _is_public_ip_str(addr) and addr not in resolved:
+                resolved.append(addr)
     except Exception:
-        # Leave transient DNS lookup failures uncached so temporary glitches do not drop valid streams
+        resolved = []
+
+    if not resolved:
+        for dns_srv in PUBLIC_DNS_SERVERS:
+            resolved = _query_dns_a_records(host, dns_srv)
+            if resolved:
+                break
+
+    if resolved:
+        _DNS_HOST_CACHE[host] = list(resolved)
+    return resolved
+
+
+class PublicDnsResolver(AbstractResolver):
+    """aiohttp resolver that falls back to 1.1.1.1 / 8.8.8.8 when system DNS fails."""
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_UNSPEC):
+        loop = asyncio.get_running_loop()
+        ips = await loop.run_in_executor(None, resolve_public_ips, host)
+        if family in (socket.AF_INET, socket.AF_INET6):
+            ips = [ip for ip in ips if _ip_socket_family(ip) == family]
+        if not ips:
+            raise OSError(f"DNS resolution failed for {host}")
+        return [
+            {
+                "hostname": host,
+                "host": ip,
+                "port": port,
+                "family": _ip_socket_family(ip),
+                "proto": 0,
+                "flags": socket.AI_NUMERICHOST,
+            }
+            for ip in ips
+        ]
+
+    async def close(self):
+        return None
+
+
+def is_safe_public_host(hostname: str) -> bool:
+    if _is_literal_non_public_host(hostname):
         return False
-    _DNS_HOST_CACHE[host] = True
-    return True
+    host = hostname.strip().lower().rstrip(".")
+    if _is_public_ip_str(host):
+        return True
+    return len(resolve_public_ips(host)) > 0
 
 
-def is_valid_http_url(u: str) -> bool:
-    """Checks URL scheme and public destination host."""
+async def is_safe_public_host_async(hostname: str) -> bool:
+    """Non-blocking SSRF host validation suitable for async coroutines."""
+    if _is_literal_non_public_host(hostname):
+        return False
+    host = hostname.strip().lower().rstrip(".")
+    if _is_public_ip_str(host):
+        return True
+    if host in _DNS_HOST_CACHE:
+        return len(_DNS_HOST_CACHE[host]) > 0
+    loop = asyncio.get_running_loop()
+    ips = await loop.run_in_executor(None, resolve_public_ips, host)
+    return len(ips) > 0
+
+
+def is_valid_http_url_syntax(u: str) -> bool:
+    """Fast non-blocking URL syntax and IP-literal SSRF check (no DNS network I/O)."""
     if not u or not isinstance(u, str):
         return False
     s = u.strip()
@@ -121,13 +273,27 @@ def is_valid_http_url(u: str) -> bool:
         return False
     if parsed.scheme not in ("http", "https"):
         return False
-    if not parsed.hostname or not is_safe_public_host(parsed.hostname):
+    if not parsed.hostname or _is_literal_non_public_host(parsed.hostname):
         return False
     return True
 
 
+def is_valid_http_url(u: str) -> bool:
+    if not is_valid_http_url_syntax(u):
+        return False
+    parsed = urlparse(u.strip())
+    return is_safe_public_host(parsed.hostname)
+
+
+async def is_valid_http_url_async(u: str) -> bool:
+    """Async URL validation with non-blocking DNS check."""
+    if not is_valid_http_url_syntax(u):
+        return False
+    parsed = urlparse(u.strip())
+    return await is_safe_public_host_async(parsed.hostname)
+
+
 def is_tv_direct_compatible_host(u: str) -> bool:
-    """Ensures stream URL has a non-empty hostname for direct client playback."""
     try:
         host = (urlparse(u).hostname or "").strip().lower()
     except Exception:
@@ -136,8 +302,8 @@ def is_tv_direct_compatible_host(u: str) -> bool:
 
 
 def is_valid_stream_url(u: str) -> bool:
-    """Filters out ad/decoy URLs and accepts HLS (.m3u8) or MP4 (.mp4) streams."""
-    if not is_valid_http_url(u) or not is_tv_direct_compatible_host(u):
+    """Fast non-blocking stream URL check (DNS resolution happens asynchronously during fetch)."""
+    if not is_valid_http_url_syntax(u) or not is_tv_direct_compatible_host(u):
         return False
     low = u.lower()
     if any(
@@ -158,7 +324,7 @@ def is_valid_stream_url(u: str) -> bool:
 
 
 def is_cors_allowed_for_player(headers) -> bool:
-    """Checks whether Access-Control-Allow-Origin permits cross-origin HLS.js playback."""
+    """Checks if Access-Control-Allow-Origin permits cross-origin playback on HLS.js."""
     acao = (headers.get("Access-Control-Allow-Origin") or "").strip().lower()
     if not acao:
         return False
@@ -166,7 +332,6 @@ def is_cors_allowed_for_player(headers) -> bool:
 
 
 def stable_item_id(prefix: str, key_str: str, existing_id: str = "") -> str:
-    """Preserves an existing item ID or deterministically generates a prefixed SHA-1 ID."""
     clean_existing = (existing_id or "").strip()
     if clean_existing:
         return clean_existing
@@ -175,7 +340,6 @@ def stable_item_id(prefix: str, key_str: str, existing_id: str = "") -> str:
 
 
 def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
-    """Sums #EXTINF durations in an M3U8 playlist."""
     total = 0.0
     for line in m3u8_text.splitlines():
         line = line.strip()
@@ -191,14 +355,13 @@ def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
 async def fetch_capped_text_with_cors(
     session: aiohttp.ClientSession, url: str, headers: dict, max_bytes: int = MAX_MANIFEST_BYTES
 ):
-    """Fetches text/manifest content safely up to max_bytes and returns (status, text, cors_ok)."""
-    if not is_valid_http_url(url):
+    if not await is_valid_http_url_async(url):
         return 0, "", False
     try:
         async with session.get(url, headers=headers, allow_redirects=True) as resp:
             if resp.status != 200:
                 return resp.status, "", False
-            if not is_valid_http_url(str(resp.url)):
+            if not await is_valid_http_url_async(str(resp.url)):
                 return 403, "", False
             cors_ok = is_cors_allowed_for_player(resp.headers)
             chunks = []
@@ -221,11 +384,12 @@ async def inspect_stream_verdict(
 ) -> tuple:
     """
     Validates streams using the player's request profile (no Referer, Origin: https://msx.ottgeo.net).
-    Missing CORS is reported in diagnostics as 'no_cors' without rejecting Smart TV compatible streams.
     Returns (verdict, reason) where verdict is 'valid' | 'decoy' | 'unknown'.
     """
     if not is_valid_stream_url(stream_url):
         return "decoy", "invalid_url_or_host"
+    if not await is_valid_http_url_async(stream_url):
+        return "unknown", "dns_unresolved"
     low = stream_url.lower()
     if ".mp4" in low and ".m3u8" not in low:
         try:
@@ -234,7 +398,7 @@ async def inspect_stream_verdict(
             ) as resp:
                 if resp.status in (200, 206):
                     final_u = str(resp.url)
-                    if not is_valid_http_url(final_u) or not is_tv_direct_compatible_host(final_u):
+                    if not await is_valid_http_url_async(final_u) or not is_tv_direct_compatible_host(final_u):
                         return "decoy", "redirect_blocked"
                     cl = int(resp.headers.get("Content-Length") or "0")
                     if cl > 0 and cl < 5 * 1024 * 1024:
@@ -252,6 +416,34 @@ async def inspect_stream_verdict(
     status, body, cors_ok = await fetch_capped_text_with_cors(
         session, stream_url, PLAYER_STREAM_HEADERS, MAX_MANIFEST_BYTES
     )
+    if status in (401, 403) and not body:
+        fb_status, fb_body, fb_cors = await fetch_capped_text_with_cors(
+            session, stream_url, PLAYER_REFERER_FALLBACK_HEADERS, MAX_MANIFEST_BYTES
+        )
+        if fb_status == 200 and "#EXTM3U" in fb_body:
+            fb_cors_tag = "cors_ok" if fb_cors else "no_cors"
+            if "#EXT-X-STREAM-INF" in fb_body:
+                fb_variants = [
+                    ln.strip()
+                    for ln in fb_body.splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                if fb_variants:
+                    fb_sub_url = urljoin(stream_url, fb_variants[0])
+                    _, fb_sub_body, fb_sub_cors = await fetch_capped_text_with_cors(
+                        session, fb_sub_url, PLAYER_REFERER_FALLBACK_HEADERS, MAX_MANIFEST_BYTES
+                    )
+                    if "#EXTM3U" in fb_sub_body:
+                        dur = parse_m3u8_duration_seconds(fb_sub_body)
+                        sub_tag = "cors_ok" if (fb_cors and fb_sub_cors) else "no_cors"
+                        if dur >= min_seconds:
+                            return "decoy", f"strict_no_ref_http_{status}:{int(dur)}s:{sub_tag}"
+                        return "decoy", f"short_dur:{int(dur)}s"
+                return "decoy", f"strict_no_ref_http_{status}:master:{fb_cors_tag}"
+            dur = parse_m3u8_duration_seconds(fb_body)
+            if dur >= min_seconds:
+                return "decoy", f"strict_no_ref_http_{status}:{int(dur)}s:{fb_cors_tag}"
+            return "decoy", f"short_dur:{int(dur)}s"
     if status in (-1, 401, 403, 404, 410):
         return "decoy", f"manifest_ssl_or_http_{status}"
     if status != 200:
@@ -311,6 +503,18 @@ def cap_description(text: str, limit: int = 320) -> str:
     return clean[: limit - 1].rstrip() + "…"
 
 
+def normalize_url_against_base(raw_u: str, base_u: str = BASE_URL) -> str:
+    """Resolves relative or protocol-relative URLs against base_u."""
+    s = (raw_u or "").strip()
+    if not s:
+        return ""
+    if s.startswith("//"):
+        return "https:" + s
+    if s.startswith("/"):
+        return urljoin(base_u, s)
+    return s
+
+
 def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
     """Selects clean poster image URLs from <picture> or fallback attributes."""
     for pic in soup.select("picture"):
@@ -326,12 +530,12 @@ def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
             if "image.tmdb.org/t/p/" in s:
                 return re.sub(r"/t/p/w\d+/", "/t/p/w500/", s)
 
-    img = (raw_img or "").strip()
+    img = normalize_url_against_base(raw_img, BASE_URL)
     if not img:
         return ""
     if "image.tmdb.org/t/p/" in img:
         img = re.sub(r"/t/p/w\d+/", "/t/p/w500/", img)
-    elif "img.mykadri.click" in img:
+    elif "img.mykadri.click" in img and "/w500/" in img:
         img = img.replace("/w500/", "/medium/")
     return img
 
@@ -366,15 +570,18 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     if not title_ka:
         og_t = soup.select_one('meta[property="og:title"]')
         title_ka = (og_t.get("content") or "").strip() if og_t else ""
+    title_ka = re.sub(r"\s*[-|–]\s*kinolab\.cc.*$", "", title_ka, flags=re.IGNORECASE).strip()
 
     title_en = ""
-    en_el = soup.select_one(".orig-title, .eng-title, [itemprop='alternativeHeadline']")
+    en_el = soup.select_one(
+        ".orig-title, .eng-title, .movie-orig, .f-orig, [itemprop='alternativeHeadline']"
+    )
     if en_el:
         title_en = en_el.get_text(strip=True)
 
     rating = ""
     rating_el = soup.select_one(
-        '[itemprop="ratingValue"], .imdb-rating, .imdb, .rating-val, .rate-value'
+        '[itemprop="ratingValue"], .imdb-rating, .imdb, .rating-val, .rate-value, .f-rate'
     )
     if rating_el:
         rm = re.search(r"\b(\d+(?:\.\d+)?)\b", rating_el.get_text(" ", strip=True))
@@ -386,10 +593,10 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     year = ""
     year_candidates = []
     for meta_el in soup.select(
-        '[itemprop="datePublished"], [itemprop="copyrightYear"], .release-year, .movie-year, .year, .info-year'
+        '[itemprop="datePublished"], [itemprop="copyrightYear"], .release-year, .movie-year, .year, .info-year, .f-year'
     ):
         year_candidates.append(meta_el.get_text(" ", strip=True))
-    for link_el in soup.select('a[href*="/xfsearch/year/"], a[href*="/year/"]'):
+    for link_el in soup.select('a[href*="/xfsearch/year/"], a[href*="/year/"], a[href*="/tseli/"]'):
         year_candidates.append(link_el.get_text(" ", strip=True))
     title_block_text = " ".join(
         filter(None, [title_ka, title_en, h1.parent.get_text(" ", strip=True) if (h1 and h1.parent) else ""])
@@ -402,13 +609,17 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
             break
 
     genres = []
-    for a in soup.select('a[href*="/xfsearch/genre/"], a[href*="/genre/"], .genres a'):
+    for a in soup.select(
+        'a[href*="/xfsearch/genre/"], a[href*="/genre/"], a[href*="/janri/"], .genres a, .f-genre a'
+    ):
         g = a.get_text(strip=True)
         if g and g not in genres and len(g) < 32:
             genres.append(g)
 
     desc = ""
-    desc_el = soup.select_one('[itemprop="description"], .full-text, .story-text, .movie-desc')
+    desc_el = soup.select_one(
+        '[itemprop="description"], .full-text, .story-text, .movie-desc, .f-desc, .desc'
+    )
     if desc_el:
         desc = desc_el.get_text(" ", strip=True)
     if not desc:
@@ -423,20 +634,41 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     if og_img:
         raw_img = (og_img.get("content") or "").strip()
     if not raw_img:
-        p_img = soup.select_one(".poster img, .movie-poster img, img[data-src]")
+        p_img = soup.select_one(".poster img, .movie-poster img, .f-poster img, img[data-src]")
         if p_img:
             raw_img = (p_img.get("data-src") or p_img.get("src") or "").strip()
     poster = clean_poster_url(soup, raw_img)
 
-    if re.search(r"\b(2160p?|4k|uhd)\b", html, re.IGNORECASE):
+    # Scope quality and episode markers strictly to the main post container (avoid sidebars/comments)
+    main_box = (
+        soup.select_one(
+            "article, .full-story, .movie-full, .f-main, .dle-content, main, #dle-content"
+        )
+        or soup
+    )
+    main_text = main_box.get_text(" ", strip=True)
+
+    if re.search(r"\b(2160p?|4k|uhd)\b", main_text, re.IGNORECASE):
         quality = "4K"
-    elif re.search(r"\b(1080p?|fhd)\b", html, re.IGNORECASE):
+    elif re.search(r"\b(1080p?|fhd)\b", main_text, re.IGNORECASE):
         quality = "FHD"
     else:
         quality = "HD"
 
-    has_episode_markers = bool(
-        re.search(r"სეზონი\s*\d+|სერია\s*\d+|episode\s*\d+", html, re.IGNORECASE)
+    has_multi_episode_playlist = False
+    pl_m = re.search(r"playlist\s*:\s*(\{.*?\})\s*\};", html, re.DOTALL)
+    if pl_m:
+        try:
+            pl_obj = json.loads(pl_m.group(1))
+            if isinstance(pl_obj, dict):
+                total_pl_eps = sum(len(v) for v in pl_obj.values() if isinstance(v, list))
+                if len(pl_obj) > 1 or total_pl_eps > 1:
+                    has_multi_episode_playlist = True
+        except Exception:
+            pass
+
+    has_episode_markers = has_multi_episode_playlist or bool(
+        re.search(r"სეზონი\s*\d+|სერია\s*\d+|\bseason\s*\d+|\bepisode\s*\d+", main_text, re.IGNORECASE)
     )
     is_series = (
         default_category == "series"
@@ -457,6 +689,78 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     }
 
 
+async def discover_kinolab_categories(session: aiohttp.ClientSession):
+    """Discovers live category URLs from kinolab.cc homepage with safe fallbacks."""
+    movies_url = MOVIES_CAT_URL
+    anime_url = ANIME_CAT_URL
+    series_map = dict(SERIES_CATEGORIES)
+
+    status, html, _ = await fetch_capped_text_with_cors(
+        session, f"{BASE_URL}/", HEADERS, MAX_MANIFEST_BYTES
+    )
+    if status != 200 or not html:
+        return movies_url, anime_url, series_map
+
+    soup = BeautifulSoup(html, "html.parser")
+    base_host = (urlparse(BASE_URL).hostname or "").lower()
+    discovered_series = {}
+
+    for a in soup.select("a[href]"):
+        raw_href = (a.get("href") or "").strip()
+        if not raw_href or raw_href.startswith("#") or raw_href.startswith("javascript:"):
+            continue
+        full_href = urljoin(f"{BASE_URL}/", raw_href)
+        parsed = urlparse(full_href)
+        if (parsed.hostname or "").lower() != base_host:
+            continue
+        path = parsed.path or "/"
+        path_segments = [seg for seg in path.strip("/").split("/") if seg]
+        if (
+            len(path_segments) != 1
+            or re.search(r"\.html$", path)
+            or path_segments[0].lower() in ("page", "user", "xfsearch", "engine")
+        ):
+            continue
+        clean_cat = f"{parsed.scheme}://{parsed.netloc}/{path_segments[0]}/"
+        low_path = path.lower()
+        label = a.get_text(" ", strip=True)
+        low_lbl = label.lower()
+        combined = f"{low_lbl} {low_path}"
+        has_series_word = ("serial" in combined) or ("სერიალ" in combined)
+        has_turk_word = ("turq" in combined) or ("turk" in combined) or ("თურქ" in combined)
+
+        if ("anime" in low_path or "ანიმე" in low_lbl) and anime_url == ANIME_CAT_URL:
+            anime_url = clean_cat
+        elif has_turk_word and has_series_word:
+            discovered_series["თურქული სერიალები"] = clean_cat
+        elif has_series_word and not has_turk_word:
+            discovered_series["სერიალები"] = clean_cat
+        elif ("film" in low_path or "movie" in low_path or "ფილმ" in low_lbl) and movies_url == MOVIES_CAT_URL:
+            movies_url = clean_cat
+
+    if discovered_series:
+        series_map = discovered_series
+    return movies_url, anime_url, series_map
+
+
+def _is_kinolab_post_href(href: str) -> bool:
+    """Matches kinolab.cc movie/series detail URLs (supports both DLE .html and clean slug paths)."""
+    if not href:
+        return False
+    parsed = urlparse(href)
+    base_host = (urlparse(BASE_URL).hostname or "").lower()
+    if (parsed.hostname or "").lower() != base_host:
+        return False
+    path = parsed.path or ""
+    if not path or path == "/" or "/page/" in path or "/xfsearch/" in path or "/user/" in path:
+        return False
+    if re.search(r"/\d+-[^/]+(?:\.html|/?)$", path):
+        return True
+    if re.search(r"^/(?:movie|film|serial|anime)/[^/]+(?:\.html|/?)$", path, re.IGNORECASE):
+        return True
+    return False
+
+
 async def get_paged_links_with_progress(
     session: aiohttp.ClientSession, cat_url: str, start_page: int, max_pages: int
 ):
@@ -475,10 +779,11 @@ async def get_paged_links_with_progress(
         soup = BeautifulSoup(html, "html.parser")
         page_found = 0
         for a in soup.select("a[href]"):
-            href = (a.get("href") or "").strip()
-            if not href.startswith(BASE_URL):
+            raw_href = (a.get("href") or "").strip()
+            if not raw_href or raw_href.startswith("#"):
                 continue
-            if re.search(r"/\d+-[^/]+\.html$", href) and href not in seen:
+            href = urljoin(f"{BASE_URL}/", raw_href)
+            if _is_kinolab_post_href(href) and href not in seen:
                 seen.add(href)
                 results.append((page_num, href))
                 page_found += 1
@@ -581,6 +886,7 @@ def load_existing_data(docs_dir: str = "docs"):
 
     state_path = os.path.join(docs_dir, "movies_state.json")
     state = {
+        "source_base": BASE_URL,
         "next_page_movies": 1,
         "next_page_anime": 1,
         "purge_cursor": 0,
@@ -595,7 +901,12 @@ def load_existing_data(docs_dir: str = "docs"):
             with open(state_path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
-                if "next_page_movies" not in loaded and "next_page" in loaded:
+                if loaded.get("source_base") != BASE_URL:
+                    # Reset pagination cursors cleanly when switching to kinolab.cc
+                    loaded["next_page_movies"] = 1
+                    loaded["next_page_anime"] = 1
+                    loaded["source_base"] = BASE_URL
+                elif "next_page_movies" not in loaded and "next_page" in loaded:
                     loaded["next_page_movies"] = int(loaded.get("next_page") or 1)
                 state.update(loaded)
         except Exception:
@@ -824,10 +1135,8 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
     def score(u: str) -> int:
         low = u.lower()
         s = 0
-        if "justfile.store" in low or "mykadricdn.store" in low:
-            s += 60
-        elif "mykadri.net" in low or "cdn" in low:
-            s += 50
+        if "kinolab" in low or "justfile.store" in low or "cdn" in low:
+            s += 55
         if "playlist.m3u8" in low or "master.m3u8" in low:
             s += 30
         elif ".m3u8" in low:
@@ -861,7 +1170,7 @@ async def scrape_post(
     item_category: str = "movies",
     force_movie: bool = False,
 ):
-    """Scrapes a single movie, anime, or series post page using Playwright and validates streams."""
+    """Scrapes a single movie, anime, or series post page on kinolab.cc and validates streams."""
     page = await context.new_page()
     captured_streams = []
     debug_notes = []
@@ -892,7 +1201,10 @@ async def scrape_post(
         r_url = res.url
         if ".m3u8" in r_url or ".mp4" in r_url:
             add_stream(r_url)
-        if any(ep in r_url for ep in ("episode.php", "jwp-fields", "/api/", "player", "playlist")):
+        if any(
+            ep in r_url
+            for ep in ("episode.php", "jwp-fields", "/api/", "player", "playlist", "ajax", "embed")
+        ):
             try:
                 ct = (res.headers.get("content-type") or "").lower()
                 if (
@@ -909,7 +1221,8 @@ async def scrape_post(
     page.on("response", on_response)
 
     try:
-        await page.goto(post_url, wait_until="networkidle", timeout=30000)
+        await page.goto(post_url, wait_until="domcontentloaded", timeout=25000)
+        await asyncio.sleep(1.2)
         html = await page.content()
         meta = parse_metadata(html, post_url, default_category=item_category)
         if force_movie:
@@ -932,7 +1245,10 @@ async def scrape_post(
                         '[id^="jf-container-"]',
                         '.player-tabs button',
                         '.player-tabs li',
+                        '.tabs-box button',
+                        '.tabs-box li',
                         '[data-player]',
+                        '[data-src]',
                         'button.play',
                         '.play-btn'
                     ];
@@ -969,12 +1285,10 @@ async def scrape_post(
                     pass
 
         if not captured_streams:
-            has_jf = bool(re.search(r'id=["\']jf-container-', html))
-            has_lazy = "_lazyMovie" in html or "_lazyEpisode" in html
             iframe_srcs = [f.url for f in page.frames if f != page.main_frame and f.url][:2]
             print(
                 f"  [NO_STREAM:{item_category}] {post_url} | title='{meta['title_ka']}' | "
-                f"jf={has_jf} lazy={has_lazy} iframes={iframe_srcs} notes={debug_notes}",
+                f"iframes={iframe_srcs} notes={debug_notes}",
                 flush=True,
             )
             return None
@@ -1096,7 +1410,8 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
         t_ka = (m.get("title_ka") or m.get("title_en") or "").strip()
         t_en = (m.get("title_en") or "").strip()
         s_u = (m.get("stream_url") or "").strip()
-        if not is_valid_http_url(s_u) or not (t_ka or t_en):
+        # Syntax-only URL check here so transient runner DNS outages never wipe existing valid movies
+        if not is_valid_http_url_syntax(s_u) or not (t_ka or t_en):
             continue
         mk = f"{t_ka.lower()}|{str(m.get('year') or '').strip()}"
         row = {
@@ -1184,6 +1499,7 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
         json.dumps(normalized_series, ensure_ascii=False, separators=(",", ":")),
     )
 
+    state["source_base"] = BASE_URL
     state["last_run_at"] = now_iso
     state["total_movies"] = len(valid_movies)
     state["total_series"] = len(normalized_series)
@@ -1223,7 +1539,7 @@ def _sync_page_cursors(
 
 
 async def main():
-    """Runs catalog cleanup, incremental scraping across movies, anime, and series, and saves outputs."""
+    """Runs catalog cleanup, incremental scraping from kinolab.cc, and saves outputs."""
     movies, series, state = load_existing_data("docs")
 
     start_page_movies = max(1, int(state.get("next_page_movies") or 1))
@@ -1252,7 +1568,7 @@ async def main():
     purged_series_eps = 0
 
     timeout_cfg = aiohttp.ClientTimeout(total=12, connect=6)
-    connector = aiohttp.TCPConnector(limit=16)
+    connector = aiohttp.TCPConnector(limit=16, resolver=PublicDnsResolver())
 
     async with aiohttp.ClientSession(timeout=timeout_cfg, connector=connector) as session:
         movies, purged_legacy = await purge_legacy_decoy_movies(
@@ -1263,15 +1579,22 @@ async def main():
         )
         seen_movies = {movie_key(m): idx for idx, m in enumerate(movies) if movie_key(m)}
         seen_series = {series_key(s): idx for idx, s in enumerate(series) if series_key(s)}
+
+        movies_url, anime_url, series_cats = await discover_kinolab_categories(session)
+        print(
+            f"CATEGORIES | movies={movies_url} | anime={anime_url} | series={list(series_cats.values())}",
+            flush=True,
+        )
+
         movie_candidates = await get_paged_links_with_progress(
-            session, MOVIES_CAT_URL, start_page_movies, MAX_PAGES_PER_CAT
+            session, movies_url, start_page_movies, MAX_PAGES_PER_CAT
         )
         anime_candidates = await get_paged_links_with_progress(
-            session, ANIME_CAT_URL, start_page_anime, MAX_PAGES_PER_CAT
+            session, anime_url, start_page_anime, MAX_PAGES_PER_CAT
         )
 
         series_candidates = []
-        for _, cat_url in SERIES_CATEGORIES.items():
+        for _, cat_url in series_cats.items():
             s_links = await get_paged_links_with_progress(session, cat_url, 1, 2)
             series_candidates.extend([href for _, href in s_links])
 
@@ -1337,6 +1660,9 @@ async def main():
                     anime_exhausted_all_candidates = False
                     break
                 last_anime_page_touched = page_num
+                if link in known_urls_set:
+                    skipped_duplicates += 1
+                    continue
                 item = await scrape_post(
                     context,
                     session,
@@ -1349,7 +1675,6 @@ async def main():
                     no_stream_anime += 1
                     continue
                 if item.get("type") == "series":
-                    # Do not add series URLs to known_urls so new episodes are merged on future runs
                     item["category"] = "anime"
                     sk = series_key(item)
                     if sk and sk in seen_series:
@@ -1427,7 +1752,7 @@ async def main():
 
     total_movies, total_shards = write_shards_and_index(movies, series, state, "docs")
     print(
-        f"SUMMARY | Purged legacy decoys: -{purged_legacy} (series_eps=-{purged_series_eps}, purge_cursor={state['purge_cursor']}, ser_cursor={state['series_purge_cursor']}) | "
+        f"SUMMARY | Source={BASE_URL} | Purged legacy decoys: -{purged_legacy} (series_eps=-{purged_series_eps}, purge_cursor={state['purge_cursor']}, ser_cursor={state['series_purge_cursor']}) | "
         f"New movies (ფილმები): +{new_movies_added} (no_stream={no_stream_movies}, next_p={state['next_page_movies']}) | "
         f"New anime (ანიმეები): +{new_anime_added} (no_stream={no_stream_anime}, next_p={state['next_page_anime']}) | "
         f"New series: +{new_series_added} (attempted={series_attempted}) | Skipped duplicates: {skipped_duplicates} | "
