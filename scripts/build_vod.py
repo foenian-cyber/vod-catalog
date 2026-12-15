@@ -61,6 +61,7 @@ _DNS_HOST_CACHE = {}
 
 
 def is_safe_public_host(hostname: str) -> bool:
+    """Validates that a host resolves only to public IP addresses (SSRF protection)."""
     if not hostname:
         return False
     host = hostname.strip().lower().rstrip(".")
@@ -110,6 +111,7 @@ def is_safe_public_host(hostname: str) -> bool:
 
 
 def is_valid_http_url(u: str) -> bool:
+    """Checks URL scheme and public destination host."""
     if not u or not isinstance(u, str):
         return False
     s = u.strip()
@@ -125,6 +127,7 @@ def is_valid_http_url(u: str) -> bool:
 
 
 def is_tv_direct_compatible_host(u: str) -> bool:
+    """Ensures stream URL has a non-empty hostname for direct client playback."""
     try:
         host = (urlparse(u).hostname or "").strip().lower()
     except Exception:
@@ -133,6 +136,7 @@ def is_tv_direct_compatible_host(u: str) -> bool:
 
 
 def is_valid_stream_url(u: str) -> bool:
+    """Filters out ad/decoy URLs and accepts HLS (.m3u8) or MP4 (.mp4) streams."""
     if not is_valid_http_url(u) or not is_tv_direct_compatible_host(u):
         return False
     low = u.lower()
@@ -154,10 +158,7 @@ def is_valid_stream_url(u: str) -> bool:
 
 
 def is_cors_allowed_for_player(headers) -> bool:
-    """
-    HLS.js on Android Chrome and Desktop browsers requires Access-Control-Allow-Origin
-    to allow cross-origin playback from https://msx.ottgeo.net.
-    """
+    """Checks whether Access-Control-Allow-Origin permits cross-origin HLS.js playback."""
     acao = (headers.get("Access-Control-Allow-Origin") or "").strip().lower()
     if not acao:
         return False
@@ -165,6 +166,7 @@ def is_cors_allowed_for_player(headers) -> bool:
 
 
 def stable_item_id(prefix: str, key_str: str, existing_id: str = "") -> str:
+    """Preserves an existing item ID or deterministically generates a prefixed SHA-1 ID."""
     clean_existing = (existing_id or "").strip()
     if clean_existing:
         return clean_existing
@@ -173,6 +175,7 @@ def stable_item_id(prefix: str, key_str: str, existing_id: str = "") -> str:
 
 
 def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
+    """Sums #EXTINF durations in an M3U8 playlist."""
     total = 0.0
     for line in m3u8_text.splitlines():
         line = line.strip()
@@ -188,6 +191,7 @@ def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
 async def fetch_capped_text_with_cors(
     session: aiohttp.ClientSession, url: str, headers: dict, max_bytes: int = MAX_MANIFEST_BYTES
 ):
+    """Fetches text/manifest content safely up to max_bytes and returns (status, text, cors_ok)."""
     if not is_valid_http_url(url):
         return 0, "", False
     try:
@@ -212,26 +216,16 @@ async def fetch_capped_text_with_cors(
         return 0, "", False
 
 
-async def is_real_full_stream(
-    session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
-) -> bool:
-    verdict = await inspect_stream_verdict(session, stream_url, min_seconds)
-    return verdict == "valid"
-
-
 async def inspect_stream_verdict(
     session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
-) -> str:
+) -> tuple:
     """
-    Validates streams using the exact same request profile as the browser/TV player
-    (no Referer header, Origin: https://msx.ottgeo.net, and verifying CORS headers).
-    Returns:
-      - 'valid': verified full-length stream with valid TLS + CORS for HLS.js/Smart TV
-      - 'decoy': short/decoy stream, broken SSL chain, blocked no-referer, or missing CORS
-      - 'unknown': transient timeout, 429/503, or network error (never purge existing items on 'unknown')
+    Validates streams using the player's request profile (no Referer, Origin: https://msx.ottgeo.net).
+    Missing CORS is reported in diagnostics as 'no_cors' without rejecting Smart TV compatible streams.
+    Returns (verdict, reason) where verdict is 'valid' | 'decoy' | 'unknown'.
     """
     if not is_valid_stream_url(stream_url):
-        return "decoy"
+        return "decoy", "invalid_url_or_host"
     low = stream_url.lower()
     if ".mp4" in low and ".m3u8" not in low:
         try:
@@ -241,32 +235,33 @@ async def inspect_stream_verdict(
                 if resp.status in (200, 206):
                     final_u = str(resp.url)
                     if not is_valid_http_url(final_u) or not is_tv_direct_compatible_host(final_u):
-                        return "decoy"
+                        return "decoy", "redirect_blocked"
                     cl = int(resp.headers.get("Content-Length") or "0")
                     if cl > 0 and cl < 5 * 1024 * 1024:
-                        return "decoy"
-                    return "valid"
+                        return "decoy", "mp4_too_small"
+                    cors_tag = "cors_ok" if is_cors_allowed_for_player(resp.headers) else "no_cors"
+                    return "valid", f"mp4_ok:{cors_tag}"
                 if resp.status in (401, 403, 404, 410):
-                    return "decoy"
-                return "unknown"
+                    return "decoy", f"http_{resp.status}"
+                return "unknown", f"http_{resp.status}"
         except (aiohttp.ClientSSLError, ssl.SSLError):
-            return "decoy"
+            return "decoy", "ssl_error"
         except Exception:
-            return "unknown"
+            return "unknown", "net_error"
 
     status, body, cors_ok = await fetch_capped_text_with_cors(
         session, stream_url, PLAYER_STREAM_HEADERS, MAX_MANIFEST_BYTES
     )
     if status in (-1, 401, 403, 404, 410):
-        return "decoy"
+        return "decoy", f"manifest_ssl_or_http_{status}"
     if status != 200:
-        return "unknown"
-    if not cors_ok:
-        return "decoy"
+        return "unknown", f"manifest_http_{status}"
     if "#EXTM3U" not in body:
-        return "decoy"
+        return "decoy", "not_m3u8"
     if "peach" in body.lower() or "big_buck_bunny" in body.lower():
-        return "decoy"
+        return "decoy", "sample_decoy"
+
+    cors_tag = "cors_ok" if cors_ok else "no_cors"
 
     if "#EXT-X-STREAM-INF" in body:
         variants = [
@@ -275,29 +270,41 @@ async def inspect_stream_verdict(
             if ln.strip() and not ln.strip().startswith("#")
         ]
         if not variants:
-            return "decoy"
+            return "decoy", "empty_variants"
         sub_url = urljoin(stream_url, variants[0])
         sub_status, sub_body, sub_cors_ok = await fetch_capped_text_with_cors(
             session, sub_url, PLAYER_STREAM_HEADERS, MAX_MANIFEST_BYTES
         )
         if sub_status in (-1, 401, 403, 404, 410):
-            return "decoy"
+            return "decoy", f"variant_ssl_or_http_{sub_status}"
         if sub_status != 200:
-            return "unknown"
-        if not sub_cors_ok:
-            return "decoy"
+            return "unknown", f"variant_http_{sub_status}"
         if "#EXTM3U" not in sub_body:
-            return "decoy"
+            return "decoy", "variant_not_m3u8"
         if "peach" in sub_body.lower() or "big_buck_bunny" in sub_body.lower():
-            return "decoy"
+            return "decoy", "variant_sample_decoy"
         dur = parse_m3u8_duration_seconds(sub_body)
-        return "valid" if dur >= min_seconds else "decoy"
+        sub_cors_tag = "cors_ok" if (cors_ok and sub_cors_ok) else "no_cors"
+        if dur >= min_seconds:
+            return "valid", f"variant_ok:{int(dur)}s:{sub_cors_tag}"
+        return "decoy", f"short_dur:{int(dur)}s"
 
     dur = parse_m3u8_duration_seconds(body)
-    return "valid" if dur >= min_seconds else "decoy"
+    if dur >= min_seconds:
+        return "valid", f"media_ok:{int(dur)}s:{cors_tag}"
+    return "decoy", f"short_dur:{int(dur)}s"
+
+
+async def is_real_full_stream(
+    session: aiohttp.ClientSession, stream_url: str, min_seconds: int = MIN_DURATION_SEC
+) -> bool:
+    """Returns True only when inspect_stream_verdict confirms a valid stream."""
+    verdict, _ = await inspect_stream_verdict(session, stream_url, min_seconds)
+    return verdict == "valid"
 
 
 def cap_description(text: str, limit: int = 320) -> str:
+    """Normalizes whitespace and truncates long descriptions cleanly."""
     clean = re.sub(r"\s+", " ", (text or "").strip())
     if len(clean) <= limit:
         return clean
@@ -305,6 +312,7 @@ def cap_description(text: str, limit: int = 320) -> str:
 
 
 def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
+    """Selects clean poster image URLs from <picture> or fallback attributes."""
     for pic in soup.select("picture"):
         for src in pic.select("source"):
             srcset = src.get("srcset") or ""
@@ -328,7 +336,29 @@ def clean_poster_url(soup: BeautifulSoup, raw_img: str) -> str:
     return img
 
 
+def infer_fallback_genres(title: str, description: str, default_category: str) -> list:
+    """Provides fallback genres when explicit genre links are missing on a page."""
+    inferred = []
+    if default_category == "anime":
+        inferred.append("ანიმე")
+    hay = f"{title or ''} {description or ''}".lower()
+    rules = [
+        ("სათავგადასავლო", r"\b(adventure|quest|expedition)\b|თავგადასავ"),
+        ("დრამა", r"\b(drama|family)\b|დრამა|ცხოვრება"),
+        ("კომედია", r"\b(comedy|funny|humor)\b|კომედია"),
+        ("მძაფრსიუჟეტიანი", r"\b(action|battle|war|fight)\b|მძაფრსიუჟეტ"),
+        ("ფანტასტიკა", r"\b(sci-?fi|fantasy|magic|space)\b|ფანტასტიკ"),
+        ("საშინელებათა", r"\b(horror|ghost|demon|zombie)\b|საშინელ"),
+        ("თრილერი", r"\b(thriller|mystery|crime|detective)\b|თრილერ"),
+    ]
+    for label, pat in rules:
+        if re.search(pat, hay, re.IGNORECASE) and label not in inferred:
+            inferred.append(label)
+    return inferred[:2]
+
+
 def parse_metadata(html: str, page_url: str, default_category: str = "movies") -> dict:
+    """Extracts title, rating, year from metadata blocks, genres, description, poster, and type."""
     soup = BeautifulSoup(html, "html.parser")
 
     h1 = soup.select_one("h1")
@@ -342,8 +372,18 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
     if en_el:
         title_en = en_el.get_text(strip=True)
 
+    rating = ""
+    rating_el = soup.select_one(
+        '[itemprop="ratingValue"], .imdb-rating, .imdb, .rating-val, .rate-value'
+    )
+    if rating_el:
+        rm = re.search(r"\b(\d+(?:\.\d+)?)\b", rating_el.get_text(" ", strip=True))
+        if rm:
+            r_val = float(rm.group(1))
+            if 0.0 < r_val <= 10.0:
+                rating = f"{r_val:.1f}"
+
     year = ""
-    # Extract release year strictly from metadata blocks rather than the entire HTML document
     year_candidates = []
     for meta_el in soup.select(
         '[itemprop="datePublished"], [itemprop="copyrightYear"], .release-year, .movie-year, .year, .info-year'
@@ -375,6 +415,9 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
         og_d = soup.select_one('meta[property="og:description"], meta[name="description"]')
         desc = (og_d.get("content") or "").strip() if og_d else ""
 
+    if not genres:
+        genres = infer_fallback_genres(title_ka or title_en, desc, default_category)
+
     raw_img = ""
     og_img = soup.select_one('meta[property="og:image"]')
     if og_img:
@@ -385,7 +428,13 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
             raw_img = (p_img.get("data-src") or p_img.get("src") or "").strip()
     poster = clean_poster_url(soup, raw_img)
 
-    quality = "FHD" if ("1080" in html or "FHD" in html) else "HD"
+    if re.search(r"\b(2160p?|4k|uhd)\b", html, re.IGNORECASE):
+        quality = "4K"
+    elif re.search(r"\b(1080p?|fhd)\b", html, re.IGNORECASE):
+        quality = "FHD"
+    else:
+        quality = "HD"
+
     has_episode_markers = bool(
         re.search(r"სეზონი\s*\d+|სერია\s*\d+|episode\s*\d+", html, re.IGNORECASE)
     )
@@ -400,6 +449,7 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
         "title_ka": title_ka,
         "title_en": title_en,
         "year": year,
+        "rating": rating,
         "genre": ", ".join(genres),
         "description": cap_description(desc, 320),
         "poster": poster,
@@ -410,6 +460,7 @@ def parse_metadata(html: str, page_url: str, default_category: str = "movies") -
 async def get_paged_links_with_progress(
     session: aiohttp.ClientSession, cat_url: str, start_page: int, max_pages: int
 ):
+    """Collects post URLs across paginated category pages starting from start_page."""
     results = []
     seen = set()
     base_clean = cat_url.rstrip("/")
@@ -437,16 +488,19 @@ async def get_paged_links_with_progress(
 
 
 def movie_key(item: dict) -> str:
+    """Builds a normalized deduplication key for movie items."""
     t = (item.get("title_ka") or item.get("title_en") or "").strip().lower()
     y = str(item.get("year") or "").strip()
     return f"{t}|{y}"
 
 
 def series_key(item: dict) -> str:
+    """Builds a normalized deduplication key for series items."""
     return (item.get("title_ka") or item.get("title_en") or "").strip().lower()
 
 
 def _atomic_write_bytes(target_path: str, raw_bytes: bytes):
+    """Writes binary content atomically via a temporary file and os.replace."""
     tmp_path = f"{target_path}.tmp"
     with open(tmp_path, "wb") as f:
         f.write(raw_bytes)
@@ -454,6 +508,7 @@ def _atomic_write_bytes(target_path: str, raw_bytes: bytes):
 
 
 def _atomic_write_text(target_path: str, text: str):
+    """Writes UTF-8 text atomically via a temporary file and os.replace."""
     tmp_path = f"{target_path}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write(text)
@@ -461,6 +516,7 @@ def _atomic_write_text(target_path: str, text: str):
 
 
 def load_existing_data(docs_dir: str = "docs"):
+    """Loads existing shards, series catalog, and run state from docs_dir."""
     movies_by_key = {}
     series_by_key = {}
 
@@ -554,6 +610,7 @@ def load_existing_data(docs_dir: str = "docs"):
 async def purge_legacy_decoy_movies(
     session: aiohttp.ClientSession, movies: list, state: dict, batch_size: int = PURGE_CHECK_BATCH
 ):
+    """Checks a cursor-bounded batch of movies and removes streams confirmed as 'decoy'."""
     if not movies or batch_size <= 0:
         return movies, 0
 
@@ -570,7 +627,7 @@ async def purge_legacy_decoy_movies(
     async def verify_idx(idx: int):
         async with sem:
             u = (movies[idx].get("stream_url") or "").strip()
-            verdict = await inspect_stream_verdict(session, u, MIN_DURATION_SEC)
+            verdict, _ = await inspect_stream_verdict(session, u, MIN_DURATION_SEC)
             return idx, verdict
 
     results = await asyncio.gather(*(verify_idx(i) for i in indices_to_check))
@@ -590,6 +647,7 @@ async def purge_legacy_decoy_movies(
 async def purge_and_merge_series(
     session: aiohttp.ClientSession, series_list: list, state: dict, batch_size: int = SERIES_PURGE_BATCH
 ):
+    """Checks a cursor-bounded batch of series episodes and drops decoy episodes."""
     if not series_list or batch_size <= 0:
         return series_list, 0
 
@@ -631,7 +689,7 @@ async def purge_and_merge_series(
                     return None, False
                 u = (ep_obj.get("stream_url") or "").strip()
                 async with sem:
-                    verdict = await inspect_stream_verdict(session, u, MIN_DURATION_SEC)
+                    verdict, _ = await inspect_stream_verdict(session, u, MIN_DURATION_SEC)
                 return ep_obj, (verdict == "decoy")
 
             ep_results = await asyncio.gather(*(check_ep(e) for e in eps))
@@ -658,6 +716,7 @@ async def purge_and_merge_series(
 
 
 def merge_series_item(existing_ser: dict, incoming_ser: dict) -> dict:
+    """Merges incoming episodes and metadata into an existing series entry."""
     merged = dict(existing_ser)
     merged["id"] = stable_item_id(
         "ser",
@@ -686,12 +745,15 @@ def merge_series_item(existing_ser: dict, incoming_ser: dict) -> dict:
         merged["poster"] = incoming_ser["poster"]
     if incoming_ser.get("description"):
         merged["description"] = incoming_ser["description"]
+    if incoming_ser.get("rating"):
+        merged["rating"] = incoming_ser["rating"]
     if incoming_ser.get("category") and not merged.get("category"):
         merged["category"] = incoming_ser["category"]
     return merged
 
 
 def parse_episode_php_json(body_text: str) -> list:
+    """Extracts and prioritizes playable stream URLs from player JSON payloads."""
     scored_urls = []
     try:
         data = json.loads(body_text)
@@ -736,6 +798,7 @@ def parse_episode_php_json(body_text: str) -> list:
 
 
 def extract_streams_from_text(text: str) -> list:
+    """Finds candidate M3U8/MP4 stream URLs inside HTML, scripts, or JSON responses."""
     if not text:
         return []
     found = parse_episode_php_json(text)
@@ -753,9 +816,10 @@ def extract_streams_from_text(text: str) -> list:
     return found
 
 
-async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) -> str:
+async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) -> tuple:
+    """Scores and validates candidate streams, returning (best_url, diagnostic_reasons)."""
     if not streams:
-        return ""
+        return "", ["empty_streams"]
 
     def score(u: str) -> int:
         low = u.lower()
@@ -780,10 +844,13 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
         key=lambda idx_u: (score(idx_u[1]), -idx_u[0]),
         reverse=True,
     )
+    reasons = []
     for _, cand in ordered:
-        if await is_real_full_stream(session, cand, MIN_DURATION_SEC):
-            return cand
-    return ""
+        verdict, reason = await inspect_stream_verdict(session, cand, MIN_DURATION_SEC)
+        reasons.append(f"{cand.split('/')[2] if '://' in cand else cand}:{verdict}({reason})")
+        if verdict == "valid":
+            return cand, reasons
+    return "", reasons
 
 
 async def scrape_post(
@@ -794,6 +861,7 @@ async def scrape_post(
     item_category: str = "movies",
     force_movie: bool = False,
 ):
+    """Scrapes a single movie, anime, or series post page using Playwright and validates streams."""
     page = await context.new_page()
     captured_streams = []
     debug_notes = []
@@ -912,10 +980,10 @@ async def scrape_post(
             return None
 
         if meta["type"] == "movie":
-            stream_u = await pick_best_movie_stream(session, captured_streams)
+            stream_u, cand_reasons = await pick_best_movie_stream(session, captured_streams)
             if not stream_u or not (meta["title_ka"] or meta["title_en"]):
                 print(
-                    f"  [REJECT_NO_CORS_OR_DECOY:{item_category}] {meta['title_ka']} | candidates={len(captured_streams)}",
+                    f"  [REJECT:{item_category}] {meta['title_ka']} | reasons={cand_reasons}",
                     flush=True,
                 )
                 return None
@@ -927,6 +995,7 @@ async def scrape_post(
                 "title_ka": meta["title_ka"] or meta["title_en"],
                 "title_en": meta["title_en"],
                 "year": meta["year"],
+                "rating": meta["rating"],
                 "genre": meta["genre"],
                 "description": cap_description(meta["description"], 320),
                 "poster": meta["poster"],
@@ -947,7 +1016,7 @@ async def scrape_post(
                     for idx, ep in enumerate(episodes[:max_episodes_per_season]):
                         ep_title = ep.get("title") or f"სერია {idx + 1}"
                         if s_idx == 0 and idx == 0:
-                            first_u = await pick_best_movie_stream(session, captured_streams)
+                            first_u, _ = await pick_best_movie_stream(session, captured_streams)
                             if first_u:
                                 ep_list.append({
                                     "episode": idx + 1,
@@ -969,7 +1038,7 @@ async def scrape_post(
                                 await asyncio.sleep(0.3)
                             if len(captured_streams) > prev_len:
                                 new_slice = captured_streams[prev_len:]
-                                cand_u = await pick_best_movie_stream(session, new_slice)
+                                cand_u, _ = await pick_best_movie_stream(session, new_slice)
                                 if cand_u:
                                     ep_list.append({
                                         "episode": idx + 1,
@@ -982,7 +1051,7 @@ async def scrape_post(
                 pass
 
         if not seasons_out:
-            valid_first = await pick_best_movie_stream(session, captured_streams)
+            valid_first, _ = await pick_best_movie_stream(session, captured_streams)
             if valid_first:
                 seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": valid_first}]
 
@@ -1003,6 +1072,7 @@ async def scrape_post(
             "title_ka": meta["title_ka"] or meta["title_en"],
             "title_en": meta["title_en"],
             "year": meta["year"],
+            "rating": meta["rating"],
             "genre": meta["genre"],
             "description": cap_description(meta["description"], 320),
             "poster": meta["poster"],
@@ -1018,6 +1088,7 @@ async def scrape_post(
 
 
 def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: str = "docs"):
+    """Atomically writes movie shards, movies_index.json, catalog.json, and movies_state.json."""
     os.makedirs(docs_dir, exist_ok=True)
 
     valid_movies = []
@@ -1028,7 +1099,7 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
         if not is_valid_http_url(s_u) or not (t_ka or t_en):
             continue
         mk = f"{t_ka.lower()}|{str(m.get('year') or '').strip()}"
-        valid_movies.append({
+        row = {
             "id": stable_item_id("mov", mk, m.get("id") or ""),
             "type": "movie",
             "title_ka": t_ka,
@@ -1040,7 +1111,10 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
             "quality": (m.get("quality") or "HD").strip(),
             "stream_url": s_u,
             "category": (m.get("category") or "movies").strip(),
-        })
+        }
+        if m.get("rating"):
+            row["rating"] = str(m.get("rating")).strip()
+        valid_movies.append(row)
 
     chunks_meta = []
     genre_set = set()
@@ -1130,6 +1204,7 @@ def _sync_page_cursors(
     last_anime_page,
     anime_exhausted,
 ):
+    """Updates pagination cursors based on whether candidates were exhausted or capped."""
     if not movie_candidates:
         state["next_page_movies"] = 1
     elif movies_exhausted:
@@ -1148,6 +1223,7 @@ def _sync_page_cursors(
 
 
 async def main():
+    """Runs catalog cleanup, incremental scraping across movies, anime, and series, and saves outputs."""
     movies, series, state = load_existing_data("docs")
 
     start_page_movies = max(1, int(state.get("next_page_movies") or 1))
@@ -1168,6 +1244,7 @@ async def main():
     new_movies_added = 0
     new_anime_added = 0
     new_series_added = 0
+    series_attempted = 0
     skipped_duplicates = 0
     no_stream_movies = 0
     no_stream_anime = 0
@@ -1311,7 +1388,6 @@ async def main():
             write_shards_and_index(movies, series, state, "docs")
 
             # 3. Process TV series into catalog.json (always allow re-check for new episodes)
-            series_attempted = 0
             for link in series_candidates:
                 if new_series_added >= MAX_SERIES_PER_RUN or series_attempted >= MAX_SERIES_ATTEMPTS_PER_RUN:
                     break
