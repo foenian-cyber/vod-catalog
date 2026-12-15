@@ -40,6 +40,7 @@ MAX_MOVIES = int(os.environ.get("MAX_MOVIES", "20000"))
 MAX_PAGES_PER_CAT = int(os.environ.get("MAX_PAGES_PER_CAT", "5"))
 MAX_SERIES_PER_RUN = int(os.environ.get("MAX_SERIES_PER_RUN", "15"))
 MAX_EPISODES_PER_SEASON = int(os.environ.get("MAX_EPISODES_PER_SEASON", "20"))
+MIN_DURATION_SEC = int(os.environ.get("MIN_DURATION_SEC", "120"))
 
 
 def is_valid_http_url(u: str) -> bool:
@@ -53,9 +54,77 @@ def is_valid_stream_url(u: str) -> bool:
     if not is_valid_http_url(u):
         return False
     low = u.lower()
-    if any(bad in low for bad in ("preroll", "cashout", "free cashouts", "statline", "/ads/", "doubleclick")):
+    if any(
+        bad in low
+        for bad in (
+            "preroll",
+            "cashout",
+            "free cashouts",
+            "statline",
+            "/ads/",
+            "doubleclick",
+            "peach",
+            "big_buck_bunny",
+        )
+    ):
         return False
     return (".m3u8" in low) or (".mp4" in low)
+
+
+def parse_m3u8_duration_seconds(m3u8_text: str) -> float:
+    total = 0.0
+    for line in m3u8_text.splitlines():
+        line = line.strip()
+        if line.startswith("#EXTINF:"):
+            val_part = line[8:].split(",", 1)[0].strip()
+            try:
+                total += float(val_part)
+            except ValueError:
+                pass
+    return total
+
+
+def is_real_full_stream(stream_url: str, min_seconds: int = MIN_DURATION_SEC) -> bool:
+    if not is_valid_stream_url(stream_url):
+        return False
+    low = stream_url.lower()
+    if ".mp4" in low and ".m3u8" not in low:
+        return True
+    try:
+        req_headers = {
+            "User-Agent": HEADERS["User-Agent"],
+            "Referer": f"{BASE_URL}/",
+            "Origin": BASE_URL,
+        }
+        r = requests.get(stream_url, headers=req_headers, timeout=12)
+        if r.status_code != 200:
+            return False
+        body = r.text or ""
+        if "#EXTM3U" not in body:
+            return False
+        if "peach" in body.lower() or "big_buck_bunny" in body.lower():
+            return False
+        if "#EXT-X-STREAM-INF" in body:
+            variants = [
+                ln.strip()
+                for ln in body.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            if not variants:
+                return False
+            sub_url = urljoin(stream_url, variants[0])
+            r2 = requests.get(sub_url, headers=req_headers, timeout=12)
+            if r2.status_code != 200:
+                return False
+            sub_body = r2.text or ""
+            if "peach" in sub_body.lower() or "big_buck_bunny" in sub_body.lower():
+                return False
+            dur = parse_m3u8_duration_seconds(sub_body)
+            return dur >= min_seconds
+        dur = parse_m3u8_duration_seconds(body)
+        return dur >= min_seconds
+    except Exception:
+        return False
 
 
 def cap_description(text: str, limit: int = 320) -> str:
@@ -252,13 +321,62 @@ def parse_metadata(html: str, post_url: str, default_category: str = "movies") -
     return meta
 
 
+def parse_episode_php_json(body_text: str) -> list:
+    """
+    Parse structured JSON from episode.php:
+    e.g. [{"label": "ქართული", "sources": [{"label": "720p", "type": "hls", "file": "https://.../playlist.m3u8"}]}]
+    Returns ranked list of stream URLs prioritizing Georgian audio and highest resolution (1080p > 720p > 480p).
+    """
+    scored_urls = []
+    try:
+        data = json.loads(body_text)
+    except Exception:
+        return []
+
+    tracks = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        track_label = str(track.get("label") or track.get("title") or "").lower()
+        lang_bonus = 100 if ("ქარ" in track_label or "geo" in track_label) else 0
+
+        sources = track.get("sources")
+        if isinstance(sources, list):
+            for src in sources:
+                if not isinstance(src, dict):
+                    continue
+                file_u = (src.get("file") or src.get("url") or src.get("src") or "").replace("\\/", "/").strip()
+                if not is_valid_stream_url(file_u):
+                    continue
+                q_label = str(src.get("label") or "").lower()
+                q_bonus = 0
+                if "1080" in q_label or "fhd" in q_label:
+                    q_bonus = 40
+                elif "720" in q_label or "hd" in q_label:
+                    q_bonus = 30
+                elif "480" in q_label:
+                    q_bonus = 20
+                scored_urls.append((lang_bonus + q_bonus, file_u))
+
+        direct_file = (track.get("file") or track.get("url") or track.get("src") or "").replace("\\/", "/").strip()
+        if is_valid_stream_url(direct_file):
+            scored_urls.append((lang_bonus + 10, direct_file))
+
+    scored_urls.sort(key=lambda pair: pair[0], reverse=True)
+    out = []
+    for _, u in scored_urls:
+        if u not in out:
+            out.append(u)
+    return out
+
+
 def extract_streams_from_text(text: str) -> list:
     if not text:
         return []
+    found = parse_episode_php_json(text)
     cleaned = text.replace("\\/", "/")
-    found = []
     patterns = [
-        r'https?://[^\s"\'<>\\]+master\.m3u8[^\s"\'<>\\]*',
+        r'https?://[^\s"\'<>\\]+(?:master|playlist|index)\.m3u8[^\s"\'<>\\]*',
         r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*',
         r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*',
     ]
@@ -273,17 +391,33 @@ def extract_streams_from_text(text: str) -> list:
 def pick_best_movie_stream(streams: list) -> str:
     if not streams:
         return ""
-    for s in streams:
-        low = s.lower()
-        if "master.m3u8" in low and ("mykadri" in low or "storage" in low):
-            return s
-    for s in streams:
-        if "master.m3u8" in s.lower():
-            return s
-    for s in streams:
-        if ".m3u8" in s.lower():
-            return s
-    return streams[0]
+
+    def score(u: str) -> int:
+        low = u.lower()
+        s = 0
+        if "strg" in low or "mykadri.net" in low or "justfile.store" in low or "mykadricdn.store" in low:
+            s += 50
+        if "playlist.m3u8" in low or "master.m3u8" in low:
+            s += 30
+        elif ".m3u8" in low:
+            s += 20
+        elif ".mp4" in low:
+            s += 10
+        if "video.m3u8" in low:
+            s -= 5
+        return s
+
+    unique_candidates = list(dict.fromkeys(streams))
+    # Preserve episode.php language/quality priority while boosting known storage hosts
+    ordered = sorted(
+        enumerate(unique_candidates),
+        key=lambda idx_u: (score(idx_u[1]), -idx_u[0]),
+        reverse=True,
+    )
+    for _, cand in ordered:
+        if is_real_full_stream(cand, MIN_DURATION_SEC):
+            return cand
+    return ""
 
 
 async def scrape_post(
@@ -326,7 +460,10 @@ async def scrape_post(
         if any(ep in r_url for ep in ("episode.php", "jwp-fields", "/api/", "player", "playlist")):
             try:
                 ct = (res.headers.get("content-type") or "").lower()
-                if any(k in ct for k in ("json", "text", "javascript", "mpegurl", "html")) or "episode.php" in r_url:
+                if (
+                    any(k in ct for k in ("json", "text", "javascript", "mpegurl", "html"))
+                    or "episode.php" in r_url
+                ):
                     body = await res.text()
                     for s in extract_streams_from_text(body):
                         add_stream(s)
@@ -409,8 +546,11 @@ async def scrape_post(
         if meta["type"] == "movie":
             stream_u = pick_best_movie_stream(captured_streams)
             if not stream_u or not (meta["title_ka"] or meta["title_en"]):
+                print(
+                    f"  [REJECT_SHORT_OR_DECOY:{item_category}] {meta['title_ka']} | candidates={len(captured_streams)}"
+                )
                 return None
-            print(f"  [OK:movie] {meta['title_ka']} ({meta['year']}) -> {stream_u[:75]}...")
+            print(f"  [OK:{item_category}] {meta['title_ka']} ({meta['year']}) -> {stream_u[:80]}")
             return {
                 "type": "movie",
                 "title_ka": meta["title_ka"] or meta["title_en"],
@@ -436,11 +576,13 @@ async def scrape_post(
                     for idx, ep in enumerate(episodes[:max_episodes_per_season]):
                         ep_title = ep.get("title") or f"სერია {idx + 1}"
                         if s_idx == 0 and idx == 0:
-                            ep_list.append({
-                                "episode": idx + 1,
-                                "title": ep_title,
-                                "stream_url": captured_streams[0],
-                            })
+                            first_u = pick_best_movie_stream(captured_streams)
+                            if first_u:
+                                ep_list.append({
+                                    "episode": idx + 1,
+                                    "title": ep_title,
+                                    "stream_url": first_u,
+                                })
                             continue
                         prev_len = len(captured_streams)
                         clicked = await page.evaluate(f"""() => {{
@@ -455,20 +597,25 @@ async def scrape_post(
                                     break
                                 await asyncio.sleep(0.3)
                             if len(captured_streams) > prev_len:
-                                ep_list.append({
-                                    "episode": idx + 1,
-                                    "title": ep_title,
-                                    "stream_url": captured_streams[-1],
-                                })
+                                new_slice = captured_streams[prev_len:]
+                                cand_u = pick_best_movie_stream(new_slice)
+                                if cand_u:
+                                    ep_list.append({
+                                        "episode": idx + 1,
+                                        "title": ep_title,
+                                        "stream_url": cand_u,
+                                    })
                     if ep_list:
                         seasons_out[str(season_num)] = ep_list
             except Exception:
                 pass
 
         if not seasons_out:
-            seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": captured_streams[0]}]
+            valid_first = pick_best_movie_stream(captured_streams)
+            if valid_first:
+                seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": valid_first}]
 
-        if not (meta["title_ka"] or meta["title_en"]):
+        if not seasons_out or not (meta["title_ka"] or meta["title_en"]):
             return None
 
         return {
@@ -601,7 +748,6 @@ async def main():
         )
         context = await browser.new_context(user_agent=HEADERS["User-Agent"])
 
-        # 1. Process ფილმები first with dedicated cursor & quota
         for link in movie_candidates:
             if new_movies_added >= MAX_NEW_MOVIES_PER_RUN or len(movies) >= MAX_MOVIES:
                 break
@@ -620,7 +766,7 @@ async def main():
                 for idx_ex, ex_m in enumerate(movies):
                     if movie_key(ex_m) == mk:
                         old_u = (ex_m.get("stream_url") or "").lower()
-                        if (not old_u) or ("master.m3u8" not in old_u and ".mp4" not in old_u):
+                        if (not old_u) or ("master.m3u8" not in old_u and "playlist.m3u8" not in old_u and ".mp4" not in old_u):
                             movies[idx_ex] = item
                         break
                 skipped_duplicates += 1
@@ -630,7 +776,6 @@ async def main():
                 movies.append(item)
                 new_movies_added += 1
 
-        # 2. Process ანიმეები separately with its own cursor & quota (category: "anime")
         for link in anime_candidates:
             if new_anime_added >= MAX_NEW_ANIME_PER_RUN or len(movies) >= MAX_MOVIES:
                 break
@@ -653,7 +798,6 @@ async def main():
                 movies.append(item)
                 new_anime_added += 1
 
-        # 3. Process TV series into catalog.json
         for link in series_candidates:
             if new_series_added >= MAX_SERIES_PER_RUN:
                 break
