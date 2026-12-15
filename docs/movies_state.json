@@ -1,8 +1,9 @@
 {
-  "next_page": 1,
+  "next_page": 2,
+  "last_run_at": "2026-12-15T12:31:32Z",
+  "total_movies": 20,
+  "total_series": 11,
   "total_runs": 1,
-  "last_run_at": "2026-12-15T10:59:48Z",
   "last_added": 0,
-  "total_movies": 7,
   "total_chunks": 1
 }
