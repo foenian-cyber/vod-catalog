@@ -36,10 +36,14 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           CHUNK_SIZE: "1000"
-          MAX_NEW_PER_RUN: "250"
+          MAX_NEW_PER_RUN: "300"
+          MAX_NEW_MOVIES_PER_RUN: "300"
+          MAX_NEW_ANIME_PER_RUN: "0"
+          MAX_SERIES_PER_RUN: "0"
+          MAX_SERIES_ATTEMPTS_PER_RUN: "0"
+          SERIES_PURGE_BATCH: "0"
           MAX_MOVIES: "20000"
-          MAX_PAGES_PER_CAT: "5"
-          MAX_SERIES_PER_RUN: "15"
+          MAX_PAGES_PER_CAT: "12"
           MAX_EPISODES_PER_SEASON: "20"
         run: python -u scripts/build_vod.py
 
