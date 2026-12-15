@@ -20,10 +20,8 @@ HEADERS = {
     "Accept-Language": "ka-GE,ka;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-MOVIE_CATEGORIES = {
-    "ფილმები": f"{BASE_URL}/filmebiqartulad/",
-    "ანიმეები": f"{BASE_URL}/anime/",
-}
+MOVIES_CAT_URL = f"{BASE_URL}/filmebiqartulad/"
+ANIME_CAT_URL = f"{BASE_URL}/anime/"
 
 SERIES_CATEGORIES = {
     "სერიალები": f"{BASE_URL}/serialebi_qartulad/",
@@ -32,6 +30,12 @@ SERIES_CATEGORIES = {
 
 CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "1000"))
 MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "250"))
+MAX_NEW_MOVIES_PER_RUN = int(
+    os.environ.get("MAX_NEW_MOVIES_PER_RUN", str(max(1, int(MAX_NEW_PER_RUN * 0.75))))
+)
+MAX_NEW_ANIME_PER_RUN = int(
+    os.environ.get("MAX_NEW_ANIME_PER_RUN", str(max(1, MAX_NEW_PER_RUN - MAX_NEW_MOVIES_PER_RUN)))
+)
 MAX_MOVIES = int(os.environ.get("MAX_MOVIES", "20000"))
 MAX_PAGES_PER_CAT = int(os.environ.get("MAX_PAGES_PER_CAT", "5"))
 MAX_SERIES_PER_RUN = int(os.environ.get("MAX_SERIES_PER_RUN", "15"))
@@ -43,6 +47,15 @@ def is_valid_http_url(u: str) -> bool:
         return False
     s = u.strip()
     return s.startswith("http://") or s.startswith("https://")
+
+
+def is_valid_stream_url(u: str) -> bool:
+    if not is_valid_http_url(u):
+        return False
+    low = u.lower()
+    if any(bad in low for bad in ("preroll", "cashout", "free cashouts", "statline", "/ads/", "doubleclick")):
+        return False
+    return (".m3u8" in low) or (".mp4" in low)
 
 
 def cap_description(text: str, limit: int = 320) -> str:
@@ -103,6 +116,8 @@ def load_existing_data(docs_dir: str = "docs"):
             for m in data.get("movies", []):
                 k = movie_key(m)
                 if k and k != "|":
+                    if not m.get("category"):
+                        m["category"] = "movies"
                     movies_by_key[k] = m
         except Exception:
             pass
@@ -123,6 +138,8 @@ def load_existing_data(docs_dir: str = "docs"):
                     elif entry.get("type") == "movie":
                         mk = movie_key(entry)
                         if mk and mk != "|" and mk not in movies_by_key:
+                            if not entry.get("category"):
+                                entry["category"] = "movies"
                             movies_by_key[mk] = entry
             elif isinstance(cat_data, dict):
                 for s in cat_data.get("series", []):
@@ -134,13 +151,16 @@ def load_existing_data(docs_dir: str = "docs"):
                     if isinstance(m, dict):
                         mk = movie_key(m)
                         if mk and mk != "|" and mk not in movies_by_key:
+                            if not m.get("category"):
+                                m["category"] = "movies"
                             movies_by_key[mk] = m
         except Exception:
             pass
 
     state_path = os.path.join(docs_dir, "movies_state.json")
     state = {
-        "next_page": 1,
+        "next_page_movies": 1,
+        "next_page_anime": 1,
         "last_run_at": None,
         "total_movies": len(movies_by_key),
         "total_series": len(series_by_key),
@@ -150,6 +170,8 @@ def load_existing_data(docs_dir: str = "docs"):
             with open(state_path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
+                if "next_page_movies" not in loaded and "next_page" in loaded:
+                    loaded["next_page_movies"] = int(loaded.get("next_page") or 1)
                 state.update(loaded)
         except Exception:
             pass
@@ -182,7 +204,7 @@ def get_paged_links(cat_url: str, start_page: int, num_pages: int):
     return collected
 
 
-def parse_metadata(html: str, post_url: str) -> dict:
+def parse_metadata(html: str, post_url: str, default_category: str = "movies") -> dict:
     soup = BeautifulSoup(html, "html.parser")
     meta = {
         "type": "movie",
@@ -194,7 +216,7 @@ def parse_metadata(html: str, post_url: str) -> dict:
         "poster": "",
         "quality": "HD",
         "stream_url": "",
-        "category": "movies",
+        "category": default_category,
         "source_url": post_url,
     }
     raw_img = ""
@@ -218,6 +240,11 @@ def parse_metadata(html: str, post_url: str) -> dict:
         except Exception:
             pass
 
+    if not meta["title_ka"]:
+        h1 = soup.select_one("h1")
+        if h1:
+            meta["title_ka"] = h1.get_text(strip=True)
+
     meta["poster"] = clean_poster_url(soup, raw_img)
     q_el = soup.select_one("span.fullstory-quality")
     if q_el and q_el.get_text(strip=True):
@@ -225,15 +252,44 @@ def parse_metadata(html: str, post_url: str) -> dict:
     return meta
 
 
-async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20):
+def extract_streams_from_text(text: str) -> list:
+    if not text:
+        return []
+    cleaned = text.replace("\\/", "/")
+    found = []
+    patterns = [
+        r'https?://[^\s"\'<>\\]+master\.m3u8[^\s"\'<>\\]*',
+        r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*',
+        r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*',
+    ]
+    for pat in patterns:
+        for m in re.findall(pat, cleaned):
+            if is_valid_stream_url(m) and m not in found:
+                found.append(m)
+    return found
+
+
+async def scrape_post(
+    context,
+    post_url: str,
+    max_episodes_per_season: int = 20,
+    item_category: str = "movies",
+    force_movie: bool = False,
+):
     page = await context.new_page()
-    captured_m3u8 = []
+    captured_streams = []
+    debug_notes = []
+
+    def add_stream(u: str):
+        if is_valid_stream_url(u) and u not in captured_streams:
+            captured_streams.append(u)
 
     async def route_handler(route):
         url = route.request.url
         if (
             "preroll" in url
             or "statline" in url
+            or "doubleclick" in url
             or route.request.resource_type in ("image", "stylesheet", "font")
         ):
             await route.abort()
@@ -242,37 +298,103 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
 
     await page.route("**/*", route_handler)
 
+    def on_request(req):
+        if ".m3u8" in req.url or ".mp4" in req.url:
+            add_stream(req.url)
+
     async def on_response(res):
-        if "episode.php" in res.url:
+        r_url = res.url
+        if ".m3u8" in r_url or ".mp4" in r_url:
+            add_stream(r_url)
+        if any(ep in r_url for ep in ("episode.php", "jwp-fields", "/api/", "player", "playlist")):
             try:
-                body = await res.text()
-                matches = re.findall(r'https?://[^\s"\'\\]+master\.m3u8[^\s"\'\\]*', body)
-                for m in matches:
-                    clean_u = m.replace("\\/", "/")
-                    if is_valid_http_url(clean_u) and clean_u not in captured_m3u8:
-                        captured_m3u8.append(clean_u)
+                ct = (res.headers.get("content-type") or "").lower()
+                if any(k in ct for k in ("json", "text", "javascript", "mpegurl", "html")) or "episode.php" in r_url:
+                    body = await res.text()
+                    for s in extract_streams_from_text(body):
+                        add_stream(s)
             except Exception:
                 pass
 
+    page.on("request", on_request)
     page.on("response", on_response)
 
     try:
-        await page.goto(post_url, wait_until="domcontentloaded", timeout=25000)
+        await page.goto(post_url, wait_until="networkidle", timeout=30000)
         html = await page.content()
-        meta = parse_metadata(html, post_url)
+        meta = parse_metadata(html, post_url, default_category=item_category)
+        if force_movie:
+            meta["type"] = "movie"
 
-        for _ in range(15):
-            if captured_m3u8:
+        # 1. Check inline HTML/scripts first for direct .m3u8 / .mp4 sources
+        for s in extract_streams_from_text(html):
+            add_stream(s)
+
+        # 2. Wait briefly for automatic episode.php / player init
+        for _ in range(10):
+            if captured_streams:
                 break
             await asyncio.sleep(0.4)
 
-        if not captured_m3u8:
+        # 3. If still empty, trigger player container / play button or tab click
+        if not captured_streams:
+            try:
+                clicked_info = await page.evaluate("""() => {
+                    const selectors = [
+                        '.jw-icon-display',
+                        '.jw-display-icon-container',
+                        '[id^="jf-container-"]',
+                        '.player-tabs button',
+                        '.player-tabs li',
+                        '[data-player]',
+                        'button.play',
+                        '.play-btn'
+                    ];
+                    for (const sel of selectors) {
+                        const el = document.querySelector(sel);
+                        if (el) {
+                            el.click();
+                            return sel;
+                        }
+                    }
+                    return null;
+                }""")
+                if clicked_info:
+                    debug_notes.append(f"clicked:{clicked_info}")
+                    for _ in range(12):
+                        if captured_streams:
+                            break
+                        await asyncio.sleep(0.4)
+            except Exception:
+                pass
+
+        # 4. Inspect iframes (main page or nested player iframe) if still not captured
+        if not captured_streams:
+            for frame in page.frames:
+                if frame == page.main_frame:
+                    continue
+                try:
+                    f_url = frame.url or ""
+                    for s in extract_streams_from_text(f_url):
+                        add_stream(s)
+                    f_html = await frame.content()
+                    for s in extract_streams_from_text(f_html):
+                        add_stream(s)
+                except Exception:
+                    pass
+
+        if not captured_streams:
+            has_jf = bool(re.search(r'id=["\']jf-container-', html))
+            has_lazy = "_lazyMovie" in html or "_lazyEpisode" in html
+            iframe_srcs = [f.url for f in page.frames if f != page.main_frame and f.url][:2]
+            print(
+                f"  [NO_STREAM:{item_category}] {post_url} | title='{meta['title_ka']}' | "
+                f"jf={has_jf} lazy={has_lazy} iframes={iframe_srcs} notes={debug_notes}"
+            )
             return None
 
         if meta["type"] == "movie":
-            stream_u = captured_m3u8[0]
-            if not is_valid_http_url(stream_u):
-                return None
+            stream_u = captured_streams[0]
             if not (meta["title_ka"] or meta["title_en"]):
                 return None
             return {
@@ -285,7 +407,7 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
                 "poster": meta["poster"],
                 "quality": meta["quality"],
                 "stream_url": stream_u,
-                "category": "movies",
+                "category": item_category,
             }
 
         playlist_match = re.search(r"playlist\s*:\s*(\{.*?\})\s*\};", html, re.DOTALL)
@@ -303,10 +425,10 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
                             ep_list.append({
                                 "episode": idx + 1,
                                 "title": ep_title,
-                                "stream_url": captured_m3u8[0],
+                                "stream_url": captured_streams[0],
                             })
                             continue
-                        prev_len = len(captured_m3u8)
+                        prev_len = len(captured_streams)
                         clicked = await page.evaluate(f"""() => {{
                             const items = Array.from(document.querySelectorAll('.jw-playlist-item, [data-episode], li, button'));
                             const el = items.find(i => i.textContent && i.textContent.trim() === {json.dumps(ep_title)});
@@ -315,14 +437,14 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
                         }}""")
                         if clicked:
                             for _ in range(10):
-                                if len(captured_m3u8) > prev_len:
+                                if len(captured_streams) > prev_len:
                                     break
                                 await asyncio.sleep(0.3)
-                            if len(captured_m3u8) > prev_len:
+                            if len(captured_streams) > prev_len:
                                 ep_list.append({
                                     "episode": idx + 1,
                                     "title": ep_title,
-                                    "stream_url": captured_m3u8[-1],
+                                    "stream_url": captured_streams[-1],
                                 })
                     if ep_list:
                         seasons_out[str(season_num)] = ep_list
@@ -330,7 +452,7 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
                 pass
 
         if not seasons_out:
-            seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": captured_m3u8[0]}]
+            seasons_out["1"] = [{"episode": 1, "title": "სერია 1", "stream_url": captured_streams[0]}]
 
         if not (meta["title_ka"] or meta["title_en"]):
             return None
@@ -347,7 +469,8 @@ async def scrape_post(context, post_url: str, max_episodes_per_season: int = 20)
             "category": "series",
             "seasons": seasons_out,
         }
-    except Exception:
+    except Exception as e:
+        print(f"  [ERR:{item_category}] {post_url} -> {e}")
         return None
     finally:
         await page.close()
@@ -367,10 +490,11 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
             "poster": (m.get("poster") or "").strip(),
             "quality": (m.get("quality") or "HD").strip(),
             "stream_url": (m.get("stream_url") or "").strip(),
-            "category": "movies",
+            "category": (m.get("category") or "movies").strip(),
         }
         for m in movies[:MAX_MOVIES]
-        if is_valid_http_url(m.get("stream_url") or "") and ((m.get("title_ka") or "").strip() or (m.get("title_en") or "").strip())
+        if is_valid_http_url(m.get("stream_url") or "")
+        and ((m.get("title_ka") or "").strip() or (m.get("title_en") or "").strip())
     ]
 
     chunks_meta = []
@@ -439,21 +563,22 @@ async def main():
     seen_movies = {movie_key(m) for m in movies}
     seen_series = {series_key(s) for s in series}
 
-    start_page = int(state.get("next_page") or 1)
-    if start_page < 1:
-        start_page = 1
+    start_page_movies = max(1, int(state.get("next_page_movies") or 1))
+    start_page_anime = max(1, int(state.get("next_page_anime") or 1))
 
-    movie_candidates = []
-    for _, cat_url in MOVIE_CATEGORIES.items():
-        movie_candidates.extend(get_paged_links(cat_url, start_page, MAX_PAGES_PER_CAT))
+    movie_candidates = get_paged_links(MOVIES_CAT_URL, start_page_movies, MAX_PAGES_PER_CAT)
+    anime_candidates = get_paged_links(ANIME_CAT_URL, start_page_anime, MAX_PAGES_PER_CAT)
 
     series_candidates = []
     for _, cat_url in SERIES_CATEGORIES.items():
         series_candidates.extend(get_paged_links(cat_url, 1, 2))
 
     new_movies_added = 0
+    new_anime_added = 0
     new_series_added = 0
     skipped_duplicates = 0
+    no_stream_movies = 0
+    no_stream_anime = 0
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
@@ -462,24 +587,63 @@ async def main():
         )
         context = await browser.new_context(user_agent=HEADERS["User-Agent"])
 
+        # 1. Process ფილმები first with dedicated cursor & quota
         for link in movie_candidates:
-            if new_movies_added >= MAX_NEW_PER_RUN or len(movies) >= MAX_MOVIES:
+            if new_movies_added >= MAX_NEW_MOVIES_PER_RUN or len(movies) >= MAX_MOVIES:
                 break
-            item = await scrape_post(context, link, MAX_EPISODES_PER_SEASON)
-            if item and item.get("type") == "movie":
-                mk = movie_key(item)
-                if mk and mk in seen_movies:
-                    skipped_duplicates += 1
-                    continue
-                if mk:
-                    seen_movies.add(mk)
-                    movies.append(item)
-                    new_movies_added += 1
+            item = await scrape_post(
+                context,
+                link,
+                MAX_EPISODES_PER_SEASON,
+                item_category="movies",
+                force_movie=True,
+            )
+            if not item:
+                no_stream_movies += 1
+                continue
+            mk = movie_key(item)
+            if mk and mk in seen_movies:
+                skipped_duplicates += 1
+                continue
+            if mk:
+                seen_movies.add(mk)
+                movies.append(item)
+                new_movies_added += 1
 
+        # 2. Process ანიმეები separately with its own cursor & quota (category: "anime")
+        for link in anime_candidates:
+            if new_anime_added >= MAX_NEW_ANIME_PER_RUN or len(movies) >= MAX_MOVIES:
+                break
+            item = await scrape_post(
+                context,
+                link,
+                MAX_EPISODES_PER_SEASON,
+                item_category="anime",
+                force_movie=True,
+            )
+            if not item:
+                no_stream_anime += 1
+                continue
+            mk = movie_key(item)
+            if mk and mk in seen_movies:
+                skipped_duplicates += 1
+                continue
+            if mk:
+                seen_movies.add(mk)
+                movies.append(item)
+                new_anime_added += 1
+
+        # 3. Process TV series into catalog.json
         for link in series_candidates:
             if new_series_added >= MAX_SERIES_PER_RUN:
                 break
-            item = await scrape_post(context, link, MAX_EPISODES_PER_SEASON)
+            item = await scrape_post(
+                context,
+                link,
+                MAX_EPISODES_PER_SEASON,
+                item_category="series",
+                force_movie=False,
+            )
             if item and item.get("type") == "series":
                 sk = series_key(item)
                 if sk and sk in seen_series:
@@ -492,12 +656,16 @@ async def main():
 
         await browser.close()
 
-    state["next_page"] = start_page + MAX_PAGES_PER_CAT if start_page < 50 else 1
+    state["next_page_movies"] = start_page_movies + MAX_PAGES_PER_CAT if movie_candidates else 1
+    state["next_page_anime"] = start_page_anime + MAX_PAGES_PER_CAT if anime_candidates else 1
+    state.pop("next_page", None)
+
     total_movies, total_shards = write_shards_and_index(movies, series, state, "docs")
     print(
-        f"SUMMARY | New movies: +{new_movies_added} | New series: +{new_series_added} | "
-        f"Skipped duplicates: {skipped_duplicates} | Total movies: {total_movies} | "
-        f"Total shards: {total_shards}"
+        f"SUMMARY | New movies (ფილმები): +{new_movies_added} (no_stream={no_stream_movies}, next_p={state['next_page_movies']}) | "
+        f"New anime (ანიმეები): +{new_anime_added} (no_stream={no_stream_anime}, next_p={state['next_page_anime']}) | "
+        f"New series: +{new_series_added} | Skipped duplicates: {skipped_duplicates} | "
+        f"Total items in shards: {total_movies} | Total shards: {total_shards}"
     )
 
 
