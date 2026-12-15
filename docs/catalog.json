@@ -801,5 +801,65 @@
         }
       ]
     }
+  },
+  {
+    "type": "series",
+    "title_ka": "ვიჟენქვესთი",
+    "title_en": "VisionQuest",
+    "year": "2026",
+    "genre": "სერიალი, ფანტასტიკა, მძაფრსიუჟეტიანი",
+    "description": "ვიჟენი მრავალი გამოწვევის წინაშე დგას, როდესაც ცდილობს, დაიბრუნოს მეხსიერება და ადამიანურობა.",
+    "poster": "https://image.tmdb.org/t/p/w500/WGyAyBPncfuu8MZhLY9RtfZPM0.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn.jwplayer.com/videos/J9lNPqQI-0x3BhR3o.mp4"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/VisionQuest_1x02mp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-9/VisionQuest_1x03mp4/1080p/video.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "კრისტალ ლეიკი",
+    "title_en": "Crystal Lake",
+    "year": "2026",
+    "genre": "სერიალი, საშინელება, ტრილერი",
+    "description": "საკულტო ფრენჩაიზის პარასკევი 13-ს პრიქველი. სიუჟეტის ცენტრშია პამელა ვორჰისი, რომელიც მძაფრად განიცდის თავისი ავადმყოფი შვილის, 11 წლის ჯეისონის ტრაგიკულად დახრჩობას ბანაკის ტბაში. როდესაც ქალაქში იდუმალი მკვლელობები იწყება, ეჭვები პამელას წარსულზე ჩნდება, რაც საბოლოოდ აყალიბებს მას იმ დაუნდობელ მკვლელად, რომელსაც მაყ…",
+    "poster": "https://image.tmdb.org/t/p/w500/sIj9WcA1LkcjGbYjrbfV3pGegbF.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn.jwplayer.com/videos/J9lNPqQI-0x3BhR3o.mp4"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/crystallakes01e021080pGeomp4/1080p/video.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/crystallakes01e031080pGeomp4/playlist.m3u8"
+        }
+      ]
+    }
   }
 ]
