@@ -106,18 +106,15 @@ def is_valid_http_url(u: str) -> bool:
 
 def is_tv_direct_compatible_host(u: str) -> bool:
     """
-    Variant A filter: rejects *.mykadri.net storage hosts (including strg* and cdn2)
-    that fail on Smart TV / Android direct playback without touching Cloudflare Worker limits.
+    Allows all valid public stream hosts (including *.mykadri.net and justfile.store)
+    so the catalog stays full; platform-specific playback routing (Android ExoPlayer /
+    Tizen, webOS, VIDAA Native & HLS.js) handles playback with 0 Cloudflare proxy usage.
     """
     try:
         host = (urlparse(u).hostname or "").strip().lower()
     except Exception:
         return False
-    if not host:
-        return False
-    if host == "mykadri.net" or host.endswith(".mykadri.net"):
-        return False
-    return True
+    return bool(host)
 
 
 def is_valid_stream_url(u: str) -> bool:
@@ -576,8 +573,8 @@ async def pick_best_movie_stream(session: aiohttp.ClientSession, streams: list) 
         s = 0
         if "justfile.store" in low or "mykadricdn.store" in low:
             s += 60
-        elif "cdn" in low:
-            s += 45
+        elif "mykadri.net" in low or "cdn" in low:
+            s += 50
         if "playlist.m3u8" in low or "master.m3u8" in low:
             s += 30
         elif ".m3u8" in low:
