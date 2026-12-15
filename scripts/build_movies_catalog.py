@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-Batch Movies Catalog Builder, Validator & Deduplicating Merger for GitHub Pages.
+Sharded Movies Catalog Builder for GitHub Pages (Supports 20,000+ Movies).
 - Reads authorized movie feeds (JSON, CSV, or M3U) from local `sources/` files
   or an optional `MOVIES_FEED_URL` (supports `{page}` pagination placeholder).
-- Each run adds up to `MAX_NEW_PER_RUN` (default: 500) NEW unique movies,
-  strictly skipping duplicates already in `docs/movies.json` / `docs/catalog.json`.
-- Tracks pagination cursor in `docs/movies_state.json` so consecutive runs
-  rapidly fill the database up to `MAX_MOVIES` / `MAX_FILE_BYTES`.
+- Each run adds up to `MAX_NEW_PER_RUN` (default: 1000) NEW unique movies,
+  strictly skipping duplicates across all existing shards.
+- Splits movies into Smart TV-friendly shards (`docs/movies_p1.json`,
+  `docs/movies_p2.json`, ... with `CHUNK_SIZE=1000` each) and writes
+  `docs/movies_index.json` so TVs load chunk 1 instantly with 0 lag and
+  fetch additional chunks on demand (0 Cloudflare Worker requests).
 """
 
 import csv
+import glob
 import io
 import json
 import os
@@ -20,15 +23,16 @@ from datetime import datetime, timezone
 
 DOCS_DIR = os.environ.get("DOCS_DIR", "docs")
 SOURCES_DIR = os.environ.get("SOURCES_DIR", "sources")
-MOVIES_OUT = os.path.join(DOCS_DIR, "movies.json")
+INDEX_OUT = os.path.join(DOCS_DIR, "movies_index.json")
 CATALOG_OUT = os.path.join(DOCS_DIR, "catalog.json")
 STATE_OUT = os.path.join(DOCS_DIR, "movies_state.json")
 FEED_URL = os.environ.get("MOVIES_FEED_URL", "").strip()
 
-MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "500"))
-MAX_MOVIES = int(os.environ.get("MAX_MOVIES", "2000"))
-MAX_FILE_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(4 * 1024 * 1024)))
-MAX_PAGES_PER_RUN = int(os.environ.get("MAX_PAGES_PER_RUN", "25"))
+MAX_NEW_PER_RUN = int(os.environ.get("MAX_NEW_PER_RUN", "1000"))
+MAX_MOVIES = int(os.environ.get("MAX_MOVIES", "20000"))
+CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "1000"))
+MAX_PAGES_PER_RUN = int(os.environ.get("MAX_PAGES_PER_RUN", "40"))
+MAX_DESC_CHARS = int(os.environ.get("MAX_DESC_CHARS", "320"))
 HTTP_TIMEOUT_SEC = 15
 
 SAFE_HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
@@ -90,7 +94,7 @@ def normalize_movie(raw: dict) -> dict | None:
         "title_en": title_en,
         "year": str(raw.get("year") or "").strip()[:10],
         "genre": normalize_genres(raw.get("genre") or raw.get("genres") or ""),
-        "description": str(raw.get("description") or raw.get("plot") or "").strip()[:1200],
+        "description": str(raw.get("description") or raw.get("plot") or "").strip()[:MAX_DESC_CHARS],
         "poster": safe_http_url(raw.get("poster") or raw.get("image") or raw.get("tvg-logo") or ""),
         "quality": str(raw.get("quality") or "HD").strip()[:24],
         "stream_url": stream_url,
@@ -145,7 +149,7 @@ def fetch_url_items(url: str) -> list[dict]:
         return []
     req = urllib.request.Request(safe, headers={"Accept": "application/json, text/csv, text/plain"})
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
-        raw_bytes = resp.read(MAX_FILE_BYTES * 2)
+        raw_bytes = resp.read(20 * 1024 * 1024)
     text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
     stripped = text.lstrip()
     if stripped.startswith("{") or stripped.startswith("["):
@@ -193,15 +197,25 @@ def save_state(state: dict) -> None:
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
+def shard_sort_key(path: str) -> int:
+    m = re.search(r"movies_p(\d+)\.json$", os.path.basename(path))
+    return int(m.group(1)) if m else 999999
+
+
 def load_existing_catalog() -> tuple[list[dict], list[dict]]:
     raw_movies = []
     series = []
-    if os.path.isfile(MOVIES_OUT):
+
+    # 1. Load all existing shards in order (movies_p1.json, movies_p2.json, ...)
+    shard_files = sorted(glob.glob(os.path.join(DOCS_DIR, "movies_p*.json")), key=shard_sort_key)
+    for sf in shard_files:
         try:
-            with open(MOVIES_OUT, "r", encoding="utf-8") as f:
+            with open(sf, "r", encoding="utf-8") as f:
                 raw_movies.extend(parse_json_payload(f.read()))
         except Exception:
             pass
+
+    # 2. Load legacy docs/catalog.json to preserve series & any unsharded movies
     if os.path.isfile(CATALOG_OUT):
         try:
             with open(CATALOG_OUT, "r", encoding="utf-8") as f:
@@ -220,7 +234,6 @@ def load_existing_catalog() -> tuple[list[dict], list[dict]]:
         except Exception:
             pass
 
-    # Deduplicate existing movies once
     seen = set()
     clean_movies = []
     for rm in raw_movies:
@@ -233,15 +246,6 @@ def load_existing_catalog() -> tuple[list[dict], list[dict]]:
         seen.add(k)
         clean_movies.append(norm)
     return clean_movies, series
-
-
-def enforce_byte_cap(items: list[dict], max_bytes: int) -> list[dict]:
-    while items:
-        encoded = json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        if len(encoded) <= max_bytes:
-            return items
-        items = items[:-10] if len(items) > 10 else items[:-1]
-    return []
 
 
 def main() -> int:
@@ -268,7 +272,6 @@ def main() -> int:
             seen_keys.add(k)
             added_this_run.append(norm)
 
-    # 1. Remote authorized feed (supports `{page}` pagination to fill up to 500 new/run)
     if FEED_URL and len(existing_movies) < MAX_MOVIES:
         if "{page}" in FEED_URL:
             page = max(1, int(state.get("next_page", 1)))
@@ -286,7 +289,7 @@ def main() -> int:
                     break
                 pages_fetched += 1
                 if not batch:
-                    page = 1  # Reached end of feed; reset cursor for future new releases
+                    page = 1
                     break
                 try_add(batch)
                 page += 1
@@ -297,38 +300,67 @@ def main() -> int:
             except Exception as exc:
                 print(f"[WARN] Could not load MOVIES_FEED_URL: {exc}", file=sys.stderr)
 
-    # 2. Local authorized source files in sources/ (also respects MAX_NEW_PER_RUN=500)
     if len(added_this_run) < MAX_NEW_PER_RUN and len(existing_movies) + len(added_this_run) < MAX_MOVIES:
         try_add(load_local_sources())
 
-    merged_movies = enforce_byte_cap(existing_movies + added_this_run, MAX_FILE_BYTES)
-
+    all_movies = (existing_movies + added_this_run)[:MAX_MOVIES]
     os.makedirs(DOCS_DIR, exist_ok=True)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    movies_payload = {
-        "updated_at": now_iso,
-        "total_movies": len(merged_movies),
-        "movies": merged_movies,
-    }
-    movies_bytes = json.dumps(movies_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    with open(MOVIES_OUT, "wb") as f:
-        f.write(movies_bytes)
 
-    combined_list = merged_movies + existing_series
-    combined_bytes = json.dumps(combined_list, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(combined_bytes) <= MAX_FILE_BYTES:
-        with open(CATALOG_OUT, "wb") as f:
-            f.write(combined_bytes)
+    # Write sharded movie files: docs/movies_p1.json, docs/movies_p2.json, ...
+    chunks_meta = []
+    genre_set = set()
+    for m in all_movies:
+        for g in (m.get("genre") or "").split(","):
+            gc = g.strip()
+            if gc:
+                genre_set.add(gc)
+
+    total_chunks = max(1, (len(all_movies) + CHUNK_SIZE - 1) // CHUNK_SIZE) if all_movies else 0
+    for idx in range(total_chunks):
+        chunk_items = all_movies[idx * CHUNK_SIZE : (idx + 1) * CHUNK_SIZE]
+        fname = f"movies_p{idx + 1}.json"
+        fpath = os.path.join(DOCS_DIR, fname)
+        payload = {"page": idx + 1, "count": len(chunk_items), "movies": chunk_items}
+        raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with open(fpath, "wb") as f:
+            f.write(raw_b)
+        chunks_meta.append({"file": fname, "count": len(chunk_items), "bytes": len(raw_b)})
+
+    # Remove stale shard files if catalog shrank
+    for old_sf in glob.glob(os.path.join(DOCS_DIR, "movies_p*.json")):
+        if shard_sort_key(old_sf) > total_chunks:
+            try:
+                os.remove(old_sf)
+            except Exception:
+                pass
+
+    index_payload = {
+        "updated_at": now_iso,
+        "total_movies": len(all_movies),
+        "chunk_size": CHUNK_SIZE,
+        "total_chunks": total_chunks,
+        "genres": sorted(genre_set),
+        "chunks": chunks_meta,
+    }
+    with open(INDEX_OUT, "wb") as f:
+        f.write(json.dumps(index_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    # Keep docs/catalog.json lightweight & backwards-compatible (up to 200 movies + preserved series)
+    compat_list = all_movies[:200] + existing_series
+    with open(CATALOG_OUT, "wb") as f:
+        f.write(json.dumps(compat_list, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
     state["total_runs"] = int(state.get("total_runs", 0)) + 1
     state["last_run_at"] = now_iso
     state["last_added"] = len(added_this_run)
-    state["total_movies"] = len(merged_movies)
+    state["total_movies"] = len(all_movies)
+    state["total_chunks"] = total_chunks
     save_state(state)
 
     print(
         f"OK: added_new={len(added_this_run)}, skipped_dups={skipped_dups}, "
-        f"total_movies={len(merged_movies)} ({len(movies_bytes)} bytes), "
+        f"total_movies={len(all_movies)}, chunks={total_chunks} (size={CHUNK_SIZE}), "
         f"series_preserved={len(existing_series)}, next_page={state.get('next_page', 1)}"
     )
     return 0
