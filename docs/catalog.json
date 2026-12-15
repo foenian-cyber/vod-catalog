@@ -1,0 +1,62 @@
+[
+  {
+    "type": "series",
+    "title_ka": "ასვლა შოუ",
+    "title_en": "ASVLA SHOW",
+    "year": "2026",
+    "genre": "სერიალი, სათავგადასავლო",
+    "description": "უპრეცედენტო იუთუბ შოუ საქართველოში, სადაც 100 გამორჩეული მონაწილე პირველად გამოცდის საკუთარ შესაძლებლობებს 100 000 ლარის მოსაგებად. ძიება, პოვნა და თამაშში დარჩენისთვის ბრძოლა მუდმივად ცვალებად გარემოში, სადაც ყოველი გადაწყვეტილება მნიშვნელოვანია, შეცდომა კი შესაძლოა თამაშიდან გამოთიშვის მიზეზი გახდეს.",
+    "poster": "https://image.tmdb.org/t/p/w500/zU0htwkhNvBQdVSIKB9s6hgVeFK.jpg",
+    "quality": "4K",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-9/asvlashow_01mp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn3.justfile.store/storage-9/asvlashow_02-mp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-12/asvlashow_03-mp4/playlist.m3u8"
+        }
+      ]
+    }
+  },
+  {
+    "type": "series",
+    "title_ka": "კამპუსის მძღოლები",
+    "title_en": "Campus Drivers",
+    "year": "2026",
+    "genre": "სერიალი, რომანტიკული, დრამა",
+    "description": "ლოისი ბელროუზის უნივერსიტეტში თავის შეყვარებულ მაქსთან ერთად ჩაირიცხება, მაგრამ გულისტკივილი მას ლეინთან, კამპუსის ყველაზე პოპულარული აპლიკაციის შემქმნელთან მიიყვანს. ლეინი მდიდარი ცუდი ბიჭია, რომელსაც სერიოზული ურთიერთობები არასდროს იზიდავდა, თუმცა იძულებითი თანაცხოვრება მათ შორის მოულოდნელ გრძნობებს აჩენს",
+    "poster": "https://image.tmdb.org/t/p/w500/br6TrAPctmobu6QM730sBEC18eH.jpg",
+    "quality": "HD",
+    "category": "series",
+    "seasons": {
+      "1": [
+        {
+          "episode": 1,
+          "title": "სერია 1",
+          "stream_url": "https://cdn2.mykadri.net/storage-9/CampusDriversS01E011080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 2,
+          "title": "სერია 2",
+          "stream_url": "https://cdn2.mykadri.net/storage-8/CampusDriversS01E021080pGeomp4/playlist.m3u8"
+        },
+        {
+          "episode": 3,
+          "title": "სერია 3",
+          "stream_url": "https://cdn2.mykadri.net/storage-7/CampusDriversS01E031080pGeomp4/playlist.m3u8"
+        }
+      ]
+    }
+  }
+]
