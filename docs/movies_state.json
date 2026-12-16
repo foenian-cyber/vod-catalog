@@ -3,10 +3,11 @@
   "next_page_movies": 148,
   "next_page_anime": 1,
   "page_cursors": {
-    "https://kinolab.cc/films/fantastika/": 1
+    "https://kinolab.cc/films/fantastika/": 1,
+    "https://kinolab.cc/films/saojaxo/": 16
   },
-  "purge_cursor": 560,
-  "series_purge_cursor": 24,
+  "purge_cursor": 600,
+  "series_purge_cursor": 0,
   "known_urls": [
     "https://kinolab.cc/8393-miki-marto-saxlshi-qartulad-mickeys-home-alone-2026.html",
     "https://kinolab.cc/8056-mxolod-17-wlis-qartuladdaha-17-2026.html",
@@ -2913,9 +2914,32 @@
     "https://kinolab.cc/90-mumia-2-dabruneba-qartulad-the-mummy-2-returns.html",
     "https://kinolab.cc/88-mumia-qartulad-the-mummy.html",
     "https://kinolab.cc/59-mfarvelebi-qartulad-watchmen.html",
-    "https://kinolab.cc/46-john-cartes-qartulad.html"
+    "https://kinolab.cc/46-john-cartes-qartulad.html",
+    "https://kinolab.cc/7850-super-mama-qartulad.html",
+    "https://kinolab.cc/7790-princesa-gedi-shobas-qartulad.html",
+    "https://kinolab.cc/7783-sheiyvare-kuperebi-qartulad.html",
+    "https://kinolab.cc/7451-lilo-stitch-2025-qartulad.html",
+    "https://kinolab.cc/7219-qartulad-2020-a-costume-for-nicolas-kostiumi-nikolasistvis.html",
+    "https://kinolab.cc/6407-barbie-the-pearl-princess-barbi-margalitis-princesa-qartulad.html",
+    "https://kinolab.cc/6337-three-men-and-a-baby-sami-mamakaci-da-axalshobili.html",
+    "https://kinolab.cc/5666-an-invisible-sign-uxilavi-nishani-qartulad.html",
+    "https://kinolab.cc/5589-the-good-boy-kargi-bichebi-qartulad.html",
+    "https://kinolab.cc/5176-3d-the-little-vampire-3d-patara-vampiri-3d-qartulad.html",
+    "https://kinolab.cc/4143-balerina-ballerina-qartulad.html",
+    "https://kinolab.cc/4990-tangled-before-ever-after-rapunceli-chaxlartuli-ambavi-qartulad.html",
+    "https://kinolab.cc/4677-ledi-da-mawanwala-ledy-and-tramp-qartulad.html",
+    "https://kinolab.cc/4652-tinker-bell-and-the-great-fairy-rescue.html",
+    "https://kinolab.cc/3680-mzetunaxavi-da-urchxuli-jadosnuri-shoba-qartulad.html",
+    "https://kinolab.cc/3648-futkari-maia-filmi-maya-the-bee-movie-qartulad.html",
+    "https://kinolab.cc/3628-veluri-bavshvi-wild-child-qartulad.html",
+    "https://kinolab.cc/3613-shtamomavlebi-descendants-qartulad.html",
+    "https://kinolab.cc/3608-vili-will-qartulad.html",
+    "https://kinolab.cc/3596-ucnauri-qartulad-oddball.html",
+    "https://kinolab.cc/3588-gayinuli-frozen-qartulad.html",
+    "https://kinolab.cc/3569-nawilebi-spare-parts-qartulad.html",
+    "https://kinolab.cc/3563-mulani-2-mulan-ii-qartulad.html"
   ],
-  "last_run_at": "2026-12-16T14:14:19Z",
-  "total_movies": 2901,
+  "last_run_at": "2026-12-16T14:21:42Z",
+  "total_movies": 2924,
   "total_series": 32
 }
