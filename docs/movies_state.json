@@ -2,8 +2,11 @@
   "source_base": "https://kinolab.cc",
   "next_page_movies": 148,
   "next_page_anime": 1,
-  "purge_cursor": 400,
-  "series_purge_cursor": 9,
+  "page_cursors": {
+    "https://kinolab.cc/films/fantastika/": 16
+  },
+  "purge_cursor": 440,
+  "series_purge_cursor": 21,
   "known_urls": [
     "https://kinolab.cc/8393-miki-marto-saxlshi-qartulad-mickeys-home-alone-2026.html",
     "https://kinolab.cc/8056-mxolod-17-wlis-qartuladdaha-17-2026.html",
@@ -2632,9 +2635,21 @@
     "https://kinolab.cc/3717-seqtemberi-shirazshi-septembers-of-shiraz-qartulad.html",
     "https://kinolab.cc/3716-mwvane-otaxi-green-room-qartulad.html",
     "https://kinolab.cc/3714-sicocxlis-xangrdzlivoba-term-life-qartulad.html",
-    "https://kinolab.cc/3713-mdzarcvelebi-qartulad-marauders.html"
+    "https://kinolab.cc/3713-mdzarcvelebi-qartulad-marauders.html",
+    "https://kinolab.cc/7518-supermeni-qartulad-superman-2025.html",
+    "https://kinolab.cc/7504-megan-20-2025.html",
+    "https://kinolab.cc/7462-terrifier-2-2022.html",
+    "https://kinolab.cc/3742-evropa-europa-report-qartulad.html",
+    "https://kinolab.cc/7342-sonic-the-hodgehog-3.html",
+    "https://kinolab.cc/7109-qartulad-a-discovery-of-witches-jadoqrebis-agmochena.html",
+    "https://kinolab.cc/238-aladdin-and-the-king-of-thieves-aladini-da-yachagebis-mefe-qartulad.html",
+    "https://kinolab.cc/6671-the-man-in-the-high-castle-kaci-magal-koshkze-qartulad.html",
+    "https://kinolab.cc/6352-fantasy-island-fantaziis-kundzuli-qartulad.html",
+    "https://kinolab.cc/6326-the-invisible-man-uchinari-kaci-qartulad.html",
+    "https://kinolab.cc/5238-mortal-engines-mtacebeli-qalaqebi.html",
+    "https://kinolab.cc/3783-zecidan-chamosulebi-sezoni-5-falling-skies-season-5-qartulad.html"
   ],
-  "last_run_at": "2026-12-16T12:15:42Z",
-  "total_movies": 2624,
+  "last_run_at": "2026-12-16T13:24:57Z",
+  "total_movies": 2636,
   "total_series": 32
 }
