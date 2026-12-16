@@ -3,10 +3,10 @@
   "next_page_movies": 148,
   "next_page_anime": 1,
   "page_cursors": {
-    "https://kinolab.cc/films/fantastika/": 37
+    "https://kinolab.cc/films/fantastika/": 1
   },
-  "purge_cursor": 520,
-  "series_purge_cursor": 12,
+  "purge_cursor": 560,
+  "series_purge_cursor": 24,
   "known_urls": [
     "https://kinolab.cc/8393-miki-marto-saxlshi-qartulad-mickeys-home-alone-2026.html",
     "https://kinolab.cc/8056-mxolod-17-wlis-qartuladdaha-17-2026.html",
@@ -2915,7 +2915,7 @@
     "https://kinolab.cc/59-mfarvelebi-qartulad-watchmen.html",
     "https://kinolab.cc/46-john-cartes-qartulad.html"
   ],
-  "last_run_at": "2026-12-16T14:08:29Z",
+  "last_run_at": "2026-12-16T14:14:19Z",
   "total_movies": 2901,
   "total_series": 32
 }
