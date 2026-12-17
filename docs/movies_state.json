@@ -7,8 +7,8 @@
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 2611,
-  "series_purge_cursor": 139,
+  "purge_cursor": 2651,
+  "series_purge_cursor": 163,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -9176,7 +9176,20 @@
     "https://kinolab.cc/5638-my-mad-fat-diary-chemi-gijuri-dgiuri-qartulad.html",
     "https://kinolab.cc/7997-avatari-haeris-ukanaskneli-mbrdzanebeli-qartulad-avatar-the-last-airbender-2024-v1.html",
     "https://kinolab.cc/5122-kuhya-samzareulo-qartulad.html",
-    "https://kinolab.cc/6335-ragnarok-ragnaroki-qartulad.html"
+    "https://kinolab.cc/6335-ragnarok-ragnaroki-qartulad.html",
+    "https://kinolab.cc/8076-agtqmebi-qartulad-the-testaments-2026.html",
+    "https://kinolab.cc/8044-gataceba-qartulad-hijack-2023v1.html",
+    "https://kinolab.cc/4754-into-the-badlands-sikvdilis-udabnoshi-qartulad.html",
+    "https://kinolab.cc/4736-tutanhamoni-sezoni-1-tut-season-1-tutanhamoni-sezoni-1-qartulad.html",
+    "https://kinolab.cc/8085-chkuas-gaswavlit-qartulad-teach-you-a-lesson-2026.html",
+    "https://kinolab.cc/4878-white-collar-tetri-sayelo-qartulad.html",
+    "https://kinolab.cc/7656-urchxuli-edi-geinis-ambavi-qartulad.html",
+    "https://kinolab.cc/2242-marco-polo-season-1.html",
+    "https://kinolab.cc/7379-garedan-from-qartulad-yvela-sezoni-qartulad.html",
+    "https://kinolab.cc/7994-datvi-seriali-qartulad-the-bear-2022-v1.html",
+    "https://kinolab.cc/7140-qartulad-fatma-2021.html",
+    "https://kinolab.cc/7138-qartulad-jupiters-legacy-iupiteris-memkvidreoba.html",
+    "https://kinolab.cc/5598-love-death-robots-siyvaruli-sikvdili-da-robotebi-qartulad.html"
   ],
   "pending_series": [
     "https://kinolab.cc/7134-qartulad-the-innocent-udanashaulo.html",
@@ -9843,9 +9856,21 @@
     "https://kinolab.cc/7994-datvi-seriali-qartulad-the-bear-2022-v1.html": 1797503730,
     "https://kinolab.cc/7140-qartulad-fatma-2021.html": 1797503730,
     "https://kinolab.cc/7138-qartulad-jupiters-legacy-iupiteris-memkvidreoba.html": 1797503734,
-    "https://kinolab.cc/5598-love-death-robots-siyvaruli-sikvdili-da-robotebi-qartulad.html": 1797503734
+    "https://kinolab.cc/5598-love-death-robots-siyvaruli-sikvdili-da-robotebi-qartulad.html": 1797503734,
+    "https://kinolab.cc/7490-the-summer-i-turned-pretty-2022.html": 1797504359,
+    "https://kinolab.cc/6132-altered-carbon-saxecvlili-naxshirbadi-qartulad.html": 1797504359,
+    "https://kinolab.cc/8053-spaider-nuari-qartulad-spider-noirqartuladvv11.html": 1797504367,
+    "https://kinolab.cc/6175-the-good-doctor-season-1-kargi-eqimi-sezoni-1-qartulad.html": 1797504367,
+    "https://kinolab.cc/7905-samotxe-qartulad-paradise-v1.html": 1797504368,
+    "https://kinolab.cc/8008-chernobili-qartulad-chernobyl-2019-v1.html": 1797504368,
+    "https://kinolab.cc/5703-manifest-manifesti-qartulad.html": 1797504374,
+    "https://kinolab.cc/6211-heirs-memkvidreebi-qartulad.html": 1797504374,
+    "https://kinolab.cc/2960-dominioni-sezoni-1-dominion-season-1.html": 1797504376,
+    "https://kinolab.cc/8016-bistis-tamashebi-qartulad-beast-games-2024-v1.html": 1797504376,
+    "https://kinolab.cc/3016-hell-on-wheels-jojoxeti-borblebze.html": 1797504380,
+    "https://kinolab.cc/3006-scream-kivili-qartulad.html": 1797504380
   },
-  "last_run_at": "2026-12-17T10:35:35Z",
+  "last_run_at": "2026-12-17T10:46:21Z",
   "total_movies": 3739,
-  "total_series": 252
+  "total_series": 264
 }
