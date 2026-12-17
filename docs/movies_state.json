@@ -3,12 +3,12 @@
   "next_page_movies": 223,
   "next_page_animations": 21,
   "next_page_anime": 5,
-  "next_page_series": 5,
+  "next_page_series": 7,
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 3465,
-  "series_purge_cursor": 235,
+  "purge_cursor": 3505,
+  "series_purge_cursor": 247,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -10905,7 +10905,7 @@
     "https://kinolab.cc/118-underworld-awakening.html": 1797519512,
     "https://kinolab.cc/46-john-cartes-qartulad.html": 1797519514
   },
-  "last_run_at": "2026-12-17T15:19:33Z",
+  "last_run_at": "2026-12-17T15:29:47Z",
   "total_movies": 3673,
   "total_series": 451
 }
