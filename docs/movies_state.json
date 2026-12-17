@@ -7,8 +7,8 @@
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 2798,
-  "series_purge_cursor": 259,
+  "purge_cursor": 2832,
+  "series_purge_cursor": 283,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -9243,7 +9243,25 @@
     "https://kinolab.cc/7990-shuagamis-wirva-qartulad-midnight-mass-2021-v1.html",
     "https://kinolab.cc/7989-seriali-saswavlo-jgufi-qartulad-study-group-2025-v1.html",
     "https://kinolab.cc/7134-qartulad-the-innocent-udanashaulo.html",
-    "https://kinolab.cc/7133-qartulad-the-mess-you-leave-behind-qaosi-romelsac-toveb.html"
+    "https://kinolab.cc/7133-qartulad-the-mess-you-leave-behind-qaosi-romelsac-toveb.html",
+    "https://kinolab.cc/7892-siyvarulis-istoria-qartulad-love-story-v1.html",
+    "https://kinolab.cc/7972-hari-poteri-seriali-qartulad-harry-potter-2026-v1.html",
+    "https://kinolab.cc/7971-chveni-samyaro-qartulad-our-universe-2026.html",
+    "https://kinolab.cc/7991-skarpeta-seriali-qartulad-scarpetta-2026-v1.html",
+    "https://kinolab.cc/7987-qeshiro-qartulad-cashero-v1.html",
+    "https://kinolab.cc/2579-sopranos-klani-yvela-sezoni-qartulad-the-sopranos-all-season.html",
+    "https://kinolab.cc/271-samefo-karis-tamashebi-sezoni-1-game-of-thrones-season-1.html",
+    "https://kinolab.cc/7929-van-pisi-seriali-qartulad-one-piece-tv-series-2023.html",
+    "https://kinolab.cc/7819-misi-da-misi-qartulad.html",
+    "https://kinolab.cc/7799-seriali-momatyue-qartulad.html",
+    "https://kinolab.cc/7955-spartaki-ashuris-saxli-qartulad-spartacus-house-of-ashur-2025-srulad.html",
+    "https://kinolab.cc/7954-pendragonis-cikli-merlinis-agzeveba-qartulad-the-pendragon-cycle-rise-of-the-merlin.html",
+    "https://kinolab.cc/7942-ieloustouni-marshali-qartulad-y-marshals-v1-hd.html",
+    "https://kinolab.cc/7924-uxsovari-drois-dedamiwa-qartulad-the-land-before-time-2007.html",
+    "https://kinolab.cc/4463-wrecked-2025-qartulad.html",
+    "https://kinolab.cc/6977-bridgerton-brijertoni.html",
+    "https://kinolab.cc/7891-nazare-qartulad-nazare-v1.html",
+    "https://kinolab.cc/7818-shvidi-samefos-raindi-qartulad.html"
   ],
   "pending_series": [
     "https://kinolab.cc/7132-qartulad-shadow-and-bone-chrdili-da-dzvali.html",
@@ -9980,9 +9998,25 @@
     "https://kinolab.cc/4463-wrecked-2025-qartulad.html": 1797507239,
     "https://kinolab.cc/6977-bridgerton-brijertoni.html": 1797507239,
     "https://kinolab.cc/7891-nazare-qartulad-nazare-v1.html": 1797507241,
-    "https://kinolab.cc/7818-shvidi-samefos-raindi-qartulad.html": 1797507241
+    "https://kinolab.cc/7818-shvidi-samefos-raindi-qartulad.html": 1797507241,
+    "https://kinolab.cc/7868-fallout-qartulad-fallout.html": 1797507876,
+    "https://kinolab.cc/7811-megobari-gogona-qartulad-hd-s1.html": 1797507876,
+    "https://kinolab.cc/7857-papirusi-qartulad-1998.html": 1797507879,
+    "https://kinolab.cc/7854-dakarguli-samyaro-qartulad-seriali-1999.html": 1797507879,
+    "https://kinolab.cc/7848-piradi-mcveli-qartulad.html": 1797507890,
+    "https://kinolab.cc/7828-interviu-vampirtan-qartulad-interview-with-the-vampire.html": 1797507890,
+    "https://kinolab.cc/7803-persi-jeqsoni-da-olimpioelebi-qartulad.html": 1797507899,
+    "https://kinolab.cc/7822-maradiuli-siyvaruli-qartulad.html": 1797507899,
+    "https://kinolab.cc/7792-mkvleliroboti-qartulad.html": 1797507902,
+    "https://kinolab.cc/7800-yvelaferi-misi-bralia-qartulad-all-her-fault-2025.html": 1797507902,
+    "https://kinolab.cc/7355-qartulad-adolescence.html": 1797507903,
+    "https://kinolab.cc/7809-ukanaskneli-samurai-qartulad.html": 1797507903,
+    "https://kinolab.cc/7810-sisxli-da-sanaxaoba-qartulad.html": 1797507912,
+    "https://kinolab.cc/7709-ucnauri-ambebi-qartulad-seriali.html": 1797507912,
+    "https://kinolab.cc/7793-tavisufali-kuba-qartulad.html": 1797507916,
+    "https://kinolab.cc/7673-pluribus.html": 1797507917
   },
-  "last_run_at": "2026-12-17T11:34:02Z",
-  "total_movies": 3726,
-  "total_series": 312
+  "last_run_at": "2026-12-17T11:45:18Z",
+  "total_movies": 3720,
+  "total_series": 324
 }
