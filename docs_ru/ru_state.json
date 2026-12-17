@@ -1,0 +1,25 @@
+{
+  "source_base": "https://croconet.cam",
+  "next_page_movies": 2,
+  "next_page_animations": 2,
+  "next_page_anime": 1,
+  "next_page_series": 1,
+  "page_cursors": {
+    "https://croconet.cam/movies/": 2
+  },
+  "purge_cursor": 0,
+  "series_purge_cursor": 0,
+  "known_urls": [
+    "https://croconet.cam/movie/51498/3-Idiots",
+    "https://croconet.cam/animations/search?genres=%5B%22Adventure%22%5D",
+    "https://croconet.cam/animations/search"
+  ],
+  "failed_urls": {},
+  "decoy_filenames": [],
+  "rating_backfilled_urls": [],
+  "pending_series": [],
+  "series_checked_at": {},
+  "last_run_at": "2026-12-17T18:05:24Z",
+  "total_movies": 2,
+  "total_series": 0
+}
