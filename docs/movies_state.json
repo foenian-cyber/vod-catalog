@@ -7,8 +7,8 @@
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 2763,
-  "series_purge_cursor": 235,
+  "purge_cursor": 2798,
+  "series_purge_cursor": 259,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -9230,7 +9230,20 @@
     "https://kinolab.cc/8026-seriali-citadeli-qartulad-citadel-2023-v1-hd-s1-s2.html",
     "https://kinolab.cc/4922-the-killing-mkvleloba-qartulad.html",
     "https://kinolab.cc/6759-the-boys-bichebi-qartulad-v1bi.html",
-    "https://kinolab.cc/7890-monarqi-monstrebis-memkvidreoba-qartulad-monarch-legacy-of-monsters-v1.html"
+    "https://kinolab.cc/7890-monarqi-monstrebis-memkvidreoba-qartulad-monarch-legacy-of-monsters-v1.html",
+    "https://kinolab.cc/8009-56-dge-qartulad-56-days-2026.html",
+    "https://kinolab.cc/7969-game-chamowva-qartulad-night-has-come-v1.html",
+    "https://kinolab.cc/7970-premium-taqsi-qartulad-taxi-driver-2021.html",
+    "https://kinolab.cc/7906-axalgazrda-sherloki-qartulad-young-sherlock-v1srulad.html",
+    "https://kinolab.cc/6345-the-night-manager-gamis-administratori-qartulad.html",
+    "https://kinolab.cc/7370-daredevil-born-again-qartulad1.html",
+    "https://kinolab.cc/7166-qartulad-2021-invincible-daumarcxebeliv1-hd.html",
+    "https://kinolab.cc/7910-mkvlelis-mexsiereba-qartulad-memory-of-a-killer-v1.html",
+    "https://kinolab.cc/8001-gkocni-kiti-qartulad-xo-kitty-2023-v1.html",
+    "https://kinolab.cc/7990-shuagamis-wirva-qartulad-midnight-mass-2021-v1.html",
+    "https://kinolab.cc/7989-seriali-saswavlo-jgufi-qartulad-study-group-2025-v1.html",
+    "https://kinolab.cc/7134-qartulad-the-innocent-udanashaulo.html",
+    "https://kinolab.cc/7133-qartulad-the-mess-you-leave-behind-qaosi-romelsac-toveb.html"
   ],
   "pending_series": [
     "https://kinolab.cc/7132-qartulad-shadow-and-bone-chrdili-da-dzvali.html",
@@ -9949,9 +9962,27 @@
     "https://kinolab.cc/7990-shuagamis-wirva-qartulad-midnight-mass-2021-v1.html": 1797506549,
     "https://kinolab.cc/7989-seriali-saswavlo-jgufi-qartulad-study-group-2025-v1.html": 1797506551,
     "https://kinolab.cc/7134-qartulad-the-innocent-udanashaulo.html": 1797506551,
-    "https://kinolab.cc/7133-qartulad-the-mess-you-leave-behind-qaosi-romelsac-toveb.html": 1797506553
+    "https://kinolab.cc/7133-qartulad-the-mess-you-leave-behind-qaosi-romelsac-toveb.html": 1797506553,
+    "https://kinolab.cc/7892-siyvarulis-istoria-qartulad-love-story-v1.html": 1797507194,
+    "https://kinolab.cc/7972-hari-poteri-seriali-qartulad-harry-potter-2026-v1.html": 1797507194,
+    "https://kinolab.cc/7971-chveni-samyaro-qartulad-our-universe-2026.html": 1797507203,
+    "https://kinolab.cc/7991-skarpeta-seriali-qartulad-scarpetta-2026-v1.html": 1797507203,
+    "https://kinolab.cc/7987-qeshiro-qartulad-cashero-v1.html": 1797507210,
+    "https://kinolab.cc/2579-sopranos-klani-yvela-sezoni-qartulad-the-sopranos-all-season.html": 1797507210,
+    "https://kinolab.cc/271-samefo-karis-tamashebi-sezoni-1-game-of-thrones-season-1.html": 1797507214,
+    "https://kinolab.cc/7929-van-pisi-seriali-qartulad-one-piece-tv-series-2023.html": 1797507214,
+    "https://kinolab.cc/7819-misi-da-misi-qartulad.html": 1797507218,
+    "https://kinolab.cc/7799-seriali-momatyue-qartulad.html": 1797507218,
+    "https://kinolab.cc/7955-spartaki-ashuris-saxli-qartulad-spartacus-house-of-ashur-2025-srulad.html": 1797507227,
+    "https://kinolab.cc/7954-pendragonis-cikli-merlinis-agzeveba-qartulad-the-pendragon-cycle-rise-of-the-merlin.html": 1797507227,
+    "https://kinolab.cc/7942-ieloustouni-marshali-qartulad-y-marshals-v1-hd.html": 1797507235,
+    "https://kinolab.cc/7924-uxsovari-drois-dedamiwa-qartulad-the-land-before-time-2007.html": 1797507235,
+    "https://kinolab.cc/4463-wrecked-2025-qartulad.html": 1797507239,
+    "https://kinolab.cc/6977-bridgerton-brijertoni.html": 1797507239,
+    "https://kinolab.cc/7891-nazare-qartulad-nazare-v1.html": 1797507241,
+    "https://kinolab.cc/7818-shvidi-samefos-raindi-qartulad.html": 1797507241
   },
-  "last_run_at": "2026-12-17T11:22:34Z",
-  "total_movies": 3731,
-  "total_series": 300
+  "last_run_at": "2026-12-17T11:34:02Z",
+  "total_movies": 3726,
+  "total_series": 312
 }
