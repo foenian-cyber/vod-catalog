@@ -7,8 +7,8 @@
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 2690,
-  "series_purge_cursor": 187,
+  "purge_cursor": 2728,
+  "series_purge_cursor": 211,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -9201,7 +9201,24 @@
     "https://kinolab.cc/2960-dominioni-sezoni-1-dominion-season-1.html",
     "https://kinolab.cc/8016-bistis-tamashebi-qartulad-beast-games-2024-v1.html",
     "https://kinolab.cc/3016-hell-on-wheels-jojoxeti-borblebze.html",
-    "https://kinolab.cc/3006-scream-kivili-qartulad.html"
+    "https://kinolab.cc/3006-scream-kivili-qartulad.html",
+    "https://kinolab.cc/8067-kargi-bichi-qartulad-good-boy-2025.html",
+    "https://kinolab.cc/8066-sasxleti-qartulad-trigger-2025.html",
+    "https://kinolab.cc/8065-dandoba-ar-iqneba-qartulad-mercy-for-none-2025.html",
+    "https://kinolab.cc/8064-dezertiris-devna-qartulad-dp-2021-v1.html",
+    "https://kinolab.cc/8063-seriali-karma-qartulad-karma-2025-v1.html",
+    "https://kinolab.cc/7963-koreuli-seriali-medzebrebi-qartulad-bloodhounds-s1.html",
+    "https://kinolab.cc/2236-peaky-blinders-season-1-alesili-kepebi-sezoni-1-qartulad.html",
+    "https://kinolab.cc/7926-emili-parizshi-qartulad-emily-in-paris-v1.html",
+    "https://kinolab.cc/3017-samshoblo-sezoni-1-homeland-season-1.html",
+    "https://kinolab.cc/8028-gatacebuli-gogona-qartulad-girl-taken-2026-v1.html",
+    "https://kinolab.cc/3058-usazgvro-sezoni-1-limitless-season-1.html",
+    "https://kinolab.cc/6328-the-rain-wvima-qartulad.html",
+    "https://kinolab.cc/7988-susti-gmiri-qartulad-weak-hero-v1.html",
+    "https://kinolab.cc/5023-izombie-me-zombi-qartulad.html",
+    "https://kinolab.cc/8030-off-campus-qartulad-off-campus-2026-qartulad-hd-s1.html",
+    "https://kinolab.cc/6542-euphoria-eiforia-qartulad-v32.html",
+    "https://kinolab.cc/4020-mosmena-sezoni-1-the-wire-season-1-qartulad.html"
   ],
   "pending_series": [
     "https://kinolab.cc/7134-qartulad-the-innocent-udanashaulo.html",
@@ -9897,9 +9914,21 @@
     "https://kinolab.cc/5023-izombie-me-zombi-qartulad.html": 1797505065,
     "https://kinolab.cc/8030-off-campus-qartulad-off-campus-2026-qartulad-hd-s1.html": 1797505070,
     "https://kinolab.cc/6542-euphoria-eiforia-qartulad-v32.html": 1797505070,
-    "https://kinolab.cc/4020-mosmena-sezoni-1-the-wire-season-1-qartulad.html": 1797505076
+    "https://kinolab.cc/4020-mosmena-sezoni-1-the-wire-season-1-qartulad.html": 1797505076,
+    "https://kinolab.cc/3847-heroes-gmirebi-qartulad.html": 1797505713,
+    "https://kinolab.cc/8047-sasikvdilo-brdzola-memkvidreoba-qartulad-mortal-kombat-legacy.html": 1797505713,
+    "https://kinolab.cc/2266-breaking-bad-season-1-1.html": 1797505728,
+    "https://kinolab.cc/1002-scandal-skandali-qartulad.html": 1797505728,
+    "https://kinolab.cc/2981-grimi-sezoni-1-grimm-season-1.html": 1797505740,
+    "https://kinolab.cc/6900-young-sheldon-sheldonis-bavshvoba.html": 1797505740,
+    "https://kinolab.cc/4146-prison-break-gaqceva-qartulad.html": 1797505745,
+    "https://kinolab.cc/7148-qartulad-2021-the-mosquito-coast-moskitebis-sanapiro.html": 1797505745,
+    "https://kinolab.cc/8026-seriali-citadeli-qartulad-citadel-2023-v1-hd-s1-s2.html": 1797505750,
+    "https://kinolab.cc/4922-the-killing-mkvleloba-qartulad.html": 1797505750,
+    "https://kinolab.cc/6759-the-boys-bichebi-qartulad-v1bi.html": 1797505755,
+    "https://kinolab.cc/7890-monarqi-monstrebis-memkvidreoba-qartulad-monarch-legacy-of-monsters-v1.html": 1797505755
   },
-  "last_run_at": "2026-12-17T10:57:57Z",
-  "total_movies": 3738,
-  "total_series": 276
+  "last_run_at": "2026-12-17T11:09:16Z",
+  "total_movies": 3736,
+  "total_series": 288
 }
