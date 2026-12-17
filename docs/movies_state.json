@@ -3,12 +3,12 @@
   "next_page_movies": 223,
   "next_page_animations": 21,
   "next_page_anime": 5,
-  "next_page_series": 39,
+  "next_page_series": 3,
   "page_cursors": {
     "https://kinolab.cc/films/": 223
   },
-  "purge_cursor": 3385,
-  "series_purge_cursor": 211,
+  "purge_cursor": 3425,
+  "series_purge_cursor": 223,
   "known_urls": [
     "https://kinolab.cc/8403-a-very-jonas-christmas-movie-2025.html",
     "https://kinolab.cc/8398-esref-tek-2026.html",
@@ -9753,7 +9753,28 @@
     "https://kinolab.cc/1687-transformerebi-4-gadashenebis-era-transformers-age-of-extinction-qartulad.html",
     "https://kinolab.cc/1571-under-the-dome-season-1-gumbatis-qvesh-sezoni-1-qartulad.html",
     "https://kinolab.cc/1191-open-season-2-nadirobis-sezoni-2.html",
-    "https://kinolab.cc/877-novecento-meoce-saukune-qartulad.html"
+    "https://kinolab.cc/877-novecento-meoce-saukune-qartulad.html",
+    "https://kinolab.cc/4144-3-devious-maids-season-3.html",
+    "https://kinolab.cc/4126-basketsi-sezoni-1-baskets-season-1-qartulad.html",
+    "https://kinolab.cc/4114-ori-guli-erti-bedi-do-dil-ek-jaan-qartulad.html",
+    "https://kinolab.cc/4106-shua-qalaqshi-10-wlis-shemdeg.html",
+    "https://kinolab.cc/4027-veronika-dakarguli-bedniereba-qartulad.html",
+    "https://kinolab.cc/3911-misfits-gariyulni-qartulad.html",
+    "https://kinolab.cc/2961-greis-anatomia-sezoni-1-greys-anatomy-season-1.html",
+    "https://kinolab.cc/2290-tvalwarmtaci-sezoni-1-qartulad-eye-candy-season-1.html",
+    "https://kinolab.cc/1472-pretty-little-liars-sayvareli-matyuarebi-qartulad.html",
+    "https://kinolab.cc/1093-sicilige.html",
+    "https://kinolab.cc/1069-cxeli-dzagli-2003.html",
+    "https://kinolab.cc/872-anturaji-sezoni-1-qartulad-entourage-season-1.html",
+    "https://kinolab.cc/862-nikita-1-qartulad.html",
+    "https://kinolab.cc/727-willow-vilou-qartulad.html",
+    "https://kinolab.cc/383-body-of-proofs-seriali-qartulad.html",
+    "https://kinolab.cc/176-1-sherlock-season-1-sherloki-sezoni-1.html",
+    "https://kinolab.cc/863-bbc-africa-season-1-afrika-sezoni-1-qartulad.html",
+    "https://kinolab.cc/490-et-the-extra-terrestrial-ucxoplaneteli-qartulad.html",
+    "https://kinolab.cc/309-transformers-revenge-of-the-fallen.html",
+    "https://kinolab.cc/118-underworld-awakening.html",
+    "https://kinolab.cc/46-john-cartes-qartulad.html"
   ],
   "pending_series": [
     "https://kinolab.cc/6847-blood-of-zeus-zevsis-sisxli-qartulad.html",
@@ -10884,7 +10905,7 @@
     "https://kinolab.cc/118-underworld-awakening.html": 1797519512,
     "https://kinolab.cc/46-john-cartes-qartulad.html": 1797519514
   },
-  "last_run_at": "2026-12-17T14:58:34Z",
+  "last_run_at": "2026-12-17T15:09:00Z",
   "total_movies": 3673,
   "total_series": 451
 }
