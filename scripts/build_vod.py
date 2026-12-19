@@ -125,6 +125,10 @@ BASE_URL = (os.environ.get("BASE_URL", "").strip() or SITE_CONFIG.get("base_url"
 DOCS_DIR = _sanitize_docs_dir(os.environ.get("DOCS_DIR", "").strip() or SITE_CONFIG.get("docs_dir") or "docs")
 PLAYER_ORIGIN = (os.environ.get("PLAYER_ORIGIN", "").strip() or SITE_CONFIG.get("player_origin") or "https://msx.ottgeo.net").rstrip("/")
 _PLAYER_ORIGIN_HOST = (urlparse(PLAYER_ORIGIN).hostname or PLAYER_ORIGIN).lower()
+STREAM_REFERER = (os.environ.get("STREAM_REFERER", "").strip() or str(SITE_CONFIG.get("stream_referer") or "")).strip()
+APK_ONLY_SOURCE = bool(SITE_CONFIG.get("apk_only", False)) or (
+    os.environ.get("APK_ONLY_SOURCE", "").strip().lower() in ("1", "true", "yes")
+)
 ACCEPT_LANGUAGE = os.environ.get("ACCEPT_LANGUAGE", "").strip() or SITE_CONFIG.get("accept_language") or "ka-GE,ka;q=0.9,en-US;q=0.8,en;q=0.7"
 
 _PAG_CFG = SITE_CONFIG.get("pagination") or {}
@@ -153,10 +157,16 @@ PLAYER_STREAM_HEADERS = {
     "User-Agent": HEADERS["User-Agent"],
     "Origin": PLAYER_ORIGIN,
 }
+_REF_BASE = STREAM_REFERER if STREAM_REFERER else f"{BASE_URL}/"
+_REF_ORIGIN = (
+    f"{urlparse(_REF_BASE).scheme}://{urlparse(_REF_BASE).netloc}"
+    if urlparse(_REF_BASE).scheme and urlparse(_REF_BASE).netloc
+    else BASE_URL
+)
 PLAYER_REFERER_FALLBACK_HEADERS = {
     "User-Agent": HEADERS["User-Agent"],
-    "Referer": f"{BASE_URL}/",
-    "Origin": BASE_URL,
+    "Referer": _REF_BASE,
+    "Origin": _REF_ORIGIN,
 }
 
 # Primary category URLs resolved from SITE_CONFIG (auto-refined from homepage nav when available)
@@ -2823,7 +2833,7 @@ def _build_movie_dict(meta: dict, stream_u: str, cors_ok: bool, item_category: s
         f"  [{tag}] {meta['title_ka']} ({meta['year']}) [GEO|{cors_label}] -> {stream_u[:80]}",
         flush=True,
     )
-    return {
+    rec = {
         "id": stable_item_id("mov", mk_val),
         "type": "movie",
         "title_ka": meta["title_ka"] or meta["title_en"],
@@ -2842,6 +2852,13 @@ def _build_movie_dict(meta: dict, stream_u: str, cors_ok: bool, item_category: s
         "category": final_cat,
         "added_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if STREAM_REFERER and not cors_ok:
+        rec["referer"] = STREAM_REFERER
+        rec["streams"][0]["referer"] = STREAM_REFERER
+    if APK_ONLY_SOURCE and not cors_ok:
+        rec["apk_only"] = True
+        rec["streams"][0]["apk_only"] = True
+    return rec
 
 
 def _build_series_dict(
@@ -3277,6 +3294,13 @@ def write_shards_and_index(movies: list, series: list, state: dict, docs_dir: st
             row["rating"] = str(m.get("rating")).strip()
         if m.get("added_at"):
             row["added_at"] = str(m.get("added_at")).strip()
+        m_ref = str(m.get("referer") or "").strip()
+        if m_ref:
+            row["referer"] = m_ref
+            row["streams"][0]["referer"] = m_ref
+        if m.get("apk_only"):
+            row["apk_only"] = True
+            row["streams"][0]["apk_only"] = True
         valid_movies.append(row)
 
     chunks_meta = []
