@@ -1708,6 +1708,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button class="tab" data-tab="list" onclick="switchTab('list')">ჩემი დამატებულები</button>
     <button class="tab" data-tab="fulldb" onclick="switchTab('fulldb')" id="tabBtnFullDb">სრული VOD ბაზა</button>
     <button class="tab" data-tab="broken" onclick="switchTab('broken')" id="tabBtnBroken" style="color:#fda4af;">⚠ დაზიანებული ბმულები <span id="brokenTabCnt" style="background:#e11d48;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px;display:none;">0</span></button>
+    <button class="tab" data-tab="probe" onclick="switchTab('probe')" id="tabBtnProbe" style="color:#7dd3fc;">🔎 წყაროს ტესტი</button>
   </div>
 
   <!-- TAB 1: MOVIE -->
@@ -2005,6 +2006,39 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div id="brokenList"></div>
     <div id="brokenPager" style="display:flex; justify-content:center; align-items:center; gap:10px; margin-top:14px;"></div>
   </div>
+
+  <!-- TAB 6: SOURCE PROBE -->
+  <div id="tab-probe" class="card hidden">
+    <h3 style="margin:0 0 6px 0; font-size:16px;">ახალი წყაროს და HLS სტრიმის შემოწმება</h3>
+    <p style="margin:0 0 14px 0; font-size:13px; color:var(--muted);">
+      ამოწმებს Cloudflare/anti-bot შეზღუდვებს, <code>.m3u8</code> + პირველ <code>.ts</code> სეგმენტს (<code>Origin: https://msx.ottgeo.net</code>, <code>no-referrer</code>, <code>Range: bytes=0-1023</code>), CORS-ს და დროებით (expiring) ტოკენებს.
+    </p>
+
+    <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px; margin-bottom:14px;">
+      <label style="display:block; font-size:13px; font-weight:600; color:#7dd3fc; margin-bottom:6px;">1. საიტის შემოწმება (და სურვილისამებრ გამორთული პროფილის შექმნა)</label>
+      <div class="row-2" style="margin-bottom:8px;">
+        <input id="probeSiteUrl" placeholder="https://example-movies.com/">
+        <div style="display:flex; gap:8px;">
+          <input id="probeProfileName" placeholder="პროფილის სახელი (არასავალდებულო, მაგ: newsite)" style="flex:1;">
+          <input id="probeProfilePrio" type="number" min="2" max="99" value="2" style="width:72px;" title="პრიორიტეტი">
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="runProbeSite(false)">საიტის შემოწმება</button>
+        <button class="btn btn-ghost btn-sm" onclick="runProbeSite(true)">შემოწმება + პროფილის შაბლონი (enabled: false)</button>
+      </div>
+      <div id="probeSiteResult" style="margin-top:10px; font-size:13px;"></div>
+    </div>
+
+    <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+      <label style="display:block; font-size:13px; font-weight:600; color:#86efac; margin-bottom:6px;">2. HLS სტრიმის (.m3u8 + პირველი .ts სეგმენტის) შემოწმება</label>
+      <div style="display:flex; gap:8px;">
+        <input id="probeStreamUrl" placeholder="https://cdn.example.com/path/index.m3u8" style="flex:1;">
+        <button class="btn btn-primary btn-sm" onclick="runProbeStream()">სტრიმის შემოწმება</button>
+      </div>
+      <div id="probeStreamResult" style="margin-top:10px; font-size:13px;"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -2129,7 +2163,7 @@ let fullDbTimer = null;
 
 function switchTab(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
-  ["movie", "series", "list", "fulldb", "broken"].forEach(k => {
+  ["movie", "series", "list", "fulldb", "broken", "probe"].forEach(k => {
     document.getElementById("tab-" + k).classList.toggle("hidden", k !== name);
   });
   if (name === "list") renderList();
@@ -2812,6 +2846,83 @@ function renderBrokenList() {
   }
 }
 
+function _probeAddLine(parent, text, color) {
+  const div = document.createElement("div");
+  div.style.marginTop = "4px";
+  if (color) div.style.color = color;
+  div.textContent = text;
+  parent.appendChild(div);
+}
+
+function _probeClear(el) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
+
+async function runProbeSite(createProfile) {
+  const url = document.getElementById("probeSiteUrl").value.trim();
+  const out = document.getElementById("probeSiteResult");
+  _probeClear(out);
+  if (!url) { _probeAddLine(out, "ჩაწერე საიტის URL.", "#fca5a5"); return; }
+  const payload = { url };
+  if (createProfile) {
+    const pname = document.getElementById("probeProfileName").value.trim();
+    if (!pname) { _probeAddLine(out, "შაბლონისთვის ჩაწერე პროფილის ASCII სახელი (მაგ: newsite).", "#fca5a5"); return; }
+    payload.write_profile = pname;
+    payload.priority = parseInt(document.getElementById("probeProfilePrio").value || "2", 10) || 2;
+  }
+  _probeAddLine(out, "მოწმდება...", "var(--muted)");
+  try {
+    const r = await api("/api/source/probe-site", payload);
+    _probeClear(out);
+    const s = r.site || {};
+    _probeAddLine(out, `URL: ${s.final_url || url} | HTTP: ${s.status} | Server: ${s.server || "-"}`, "#e2e8f0");
+    if (s.title) _probeAddLine(out, `სათაური: ${s.title}`, "var(--muted)");
+    if (s.gated_by_challenge) {
+      _probeAddLine(out, `BLOCKED — Anti-bot challenge (cf-mitigated=${s.cf_mitigated || "-"}, tokens=${(s.challenge_tokens || []).join(", ")})`, "#fca5a5");
+      if (r.profile_error) _probeAddLine(out, r.profile_error, "#fde047");
+    } else {
+      _probeAddLine(out, `OK — ღია გვერდი | DLE: ${s.is_dle_hint ? "დიახ" : "არა"} | კატეგორიები: ${(s.sample_categories || []).length} | პოსტები: ${(s.sample_posts || []).length}`, "#86efac");
+      if ((s.sample_categories || []).length) _probeAddLine(out, `კატეგორიები: ${s.sample_categories.slice(0, 5).join(", ")}`, "var(--muted)");
+      if ((s.iframe_srcs || []).length) _probeAddLine(out, `Iframes: ${s.iframe_srcs.slice(0, 3).join(", ")}`, "#fde047");
+      if ((s.inline_m3u8 || []).length) _probeAddLine(out, `Inline m3u8: ${s.inline_m3u8.slice(0, 3).join(", ")}`, "#7dd3fc");
+      if (r.profile_created) _probeAddLine(out, `შეიქმნა გამორთული პროფილი: ${r.profile_created}`, "#86efac");
+      if (r.profile_error) _probeAddLine(out, r.profile_error, "#fca5a5");
+    }
+  } catch (e) {
+    _probeClear(out);
+    _probeAddLine(out, `შეცდომა: ${e.message}`, "#fca5a5");
+  }
+}
+
+async function runProbeStream() {
+  const url = document.getElementById("probeStreamUrl").value.trim();
+  const out = document.getElementById("probeStreamResult");
+  _probeClear(out);
+  if (!url) { _probeAddLine(out, "ჩაწერე .m3u8 URL.", "#fca5a5"); return; }
+  _probeAddLine(out, "მოწმდება .m3u8 და პირველი .ts სეგმენტი...", "var(--muted)");
+  try {
+    const r = await api("/api/source/probe-stream", { url });
+    _probeClear(out);
+    const st = r.stream || {};
+    const v = st.verdict || "BLOCKED";
+    const vColor = (v === "PASS" || v === "PASS_MIXED_CONTENT_APK") ? "#86efac" : (v === "BLOCKED" ? "#fca5a5" : "#fde047");
+    _probeAddLine(out, `ვერდიქტი: ${v}`, vColor);
+    const m = st.m3u8 || {};
+    _probeAddLine(out, `m3u8: HTTP ${m.status} | CORS: ${m.cors_ok ? "OK" : "NO"} | ACAO: ${m.acao || "-"}`, "#e2e8f0");
+    const sg = st.segment || {};
+    if (sg.status !== undefined) {
+      _probeAddLine(out, `segment: HTTP ${sg.status} | CORS: ${sg.cors_ok ? "OK" : "NO"} | TS(0x47): ${sg.is_ts_sync_0x47 ? "OK" : "NO"} | fMP4: ${sg.is_fmp4 ? "OK" : "NO"} | ${sg.bytes_read || 0} B`, "#e2e8f0");
+    }
+    if ((st.expiring_hints || []).length) {
+      _probeAddLine(out, `დროებითი ტოკენის ნიშნები: ${st.expiring_hints.join(", ")}`, "#fde047");
+    }
+    (st.notes || []).forEach(n => _probeAddLine(out, "• " + n, "var(--muted)"));
+  } catch (e) {
+    _probeClear(out);
+    _probeAddLine(out, `შეცდომა: ${e.message}`, "#fca5a5");
+  }
+}
+
 loadCatalog();
 </script>
 </body>
@@ -2979,6 +3090,41 @@ class VodAdminHandler(BaseHTTPRequestHandler):
             if path == "/api/publish":
                 res = run_publish_to_git()
                 self._send_json(200, res)
+                return
+            if path == "/api/source/probe-site":
+                scripts_dir = os.path.dirname(os.path.abspath(__file__))
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import source_probe
+                url = str(data.get("url") or "").strip()
+                if not url:
+                    raise ValueError("Missing url")
+                site_info = source_probe.probe_site(url)
+                resp = {"ok": True, "site": site_info}
+                wp = str(data.get("write_profile") or "").strip()
+                if wp:
+                    if site_info.get("gated_by_challenge"):
+                        resp["profile_error"] = "საიტი დაბლოკილია anti-bot შემოწმებით — პროფილის შაბლონი არ შეიქმნა."
+                    else:
+                        prio = int(data.get("priority") or 2)
+                        try:
+                            resp["profile_created"] = source_probe.write_disabled_profile(
+                                site_info, wp, prio, PROFILES_DIR
+                            )
+                        except FileExistsError as fe:
+                            resp["profile_error"] = str(fe)
+                self._send_json(200, resp)
+                return
+            if path == "/api/source/probe-stream":
+                scripts_dir = os.path.dirname(os.path.abspath(__file__))
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import source_probe
+                url = str(data.get("url") or "").strip()
+                if not url:
+                    raise ValueError("Missing url")
+                st_info = source_probe.probe_stream(url, origin=PLAYER_ORIGIN)
+                self._send_json(200, {"ok": True, "stream": st_info})
                 return
             self._send_json(404, {"error": "Not found"})
         except _PayloadTooLargeError as pe:
