@@ -161,14 +161,21 @@ def _first_media_uri(m3u8_text: str, base_url: str):
     return None, None
 
 
-def probe_stream(m3u8_url: str, origin: str = DEFAULT_ORIGIN) -> dict:
-    """Tests both .m3u8 playlist and first segment with no-referrer + Range: bytes=0-1023."""
+def probe_stream(m3u8_url: str, origin: str = DEFAULT_ORIGIN, referer: str = "") -> dict:
+    """Tests both .m3u8 playlist and first segment with no-referrer + Range: bytes=0-1023.
+    If `referer` is supplied and the no-referrer segment fails, retries the segment with
+    that Referer to detect Referer-locked (Android APK only) streams."""
+    referer = (referer or "").strip()
+    if referer:
+        validate_public_http_url(referer)
     result = {
         "url": m3u8_url,
         "origin": origin,
+        "referer_tested": referer,
         "expiring_hints": detect_expiring_patterns(m3u8_url),
         "m3u8": {},
         "segment": {},
+        "segment_with_referer": {},
         "verdict": "BLOCKED",
         "notes": [],
     }
@@ -192,6 +199,49 @@ def probe_stream(m3u8_url: str, origin: str = DEFAULT_ORIGIN) -> dict:
         "scheme": urllib.parse.urlparse(final_url).scheme,
     }
     if status != 200 or not is_hls:
+        if referer:
+            rp = urllib.parse.urlparse(referer)
+            r_base = {
+                "User-Agent": DEFAULT_UA,
+                "Referer": referer,
+                "Origin": f"{rp.scheme}://{rp.netloc}",
+                "Accept": "*/*",
+            }
+            rm_status, rm_headers, rm_final, rm_body = _open_url(m3u8_url, r_base, MAX_M3U8_BYTES)
+            rm_text = rm_body.decode("utf-8", errors="replace")
+            if rm_status == 200 and "#EXTM3U" in rm_text[:1024]:
+                r_kind, r_next = _first_media_uri(rm_text, rm_final)
+                if r_kind == "variant" and r_next:
+                    result["expiring_hints"] = list(dict.fromkeys(result["expiring_hints"] + detect_expiring_patterns(r_next)))
+                    rv_status, rv_headers, rv_final, rv_body = _open_url(r_next, r_base, MAX_M3U8_BYTES)
+                    rv_text = rv_body.decode("utf-8", errors="replace")
+                    if rv_status == 200 and "#EXTM3U" in rv_text[:1024]:
+                        r_kind, r_next = _first_media_uri(rv_text, rv_final)
+                    else:
+                        r_kind, r_next = None, None
+                if r_kind == "segment" and r_next:
+                    result["expiring_hints"] = list(dict.fromkeys(result["expiring_hints"] + detect_expiring_patterns(r_next)))
+                    rs_headers = dict(r_base)
+                    rs_headers["Range"] = "bytes=0-1023"
+                    rs_status, rs_hdrs, rs_final, rs_body = _open_url(r_next, rs_headers, MAX_SEG_BYTES)
+                    rs_is_ts = len(rs_body) > 0 and rs_body[0] == 0x47
+                    rs_is_fmp4 = b"ftyp" in rs_body[:32] or b"moof" in rs_body[:32]
+                    result["segment_with_referer"] = {
+                        "status": rs_status,
+                        "acao": _header_ci(rs_hdrs, "Access-Control-Allow-Origin"),
+                        "bytes_read": len(rs_body),
+                        "is_ts_sync_0x47": rs_is_ts,
+                        "is_fmp4": rs_is_fmp4,
+                    }
+                    if rs_status in (200, 206) and (rs_is_ts or rs_is_fmp4):
+                        if result["expiring_hints"]:
+                            result["verdict"] = "EXPIRING_TOKEN"
+                            result["notes"].append("Playlist & segment work with Referer, but URL has expiring tokens")
+                        else:
+                            result["verdict"] = "ANDROID_APK_WITH_REFERER"
+                            result["notes"].append(f"Playlist blocked without Referer (HTTP {status}), works with Referer: {referer}")
+                            result["notes"].append("Browser/MSX must hide (apk_only: true); Android APK ExoPlayer can send Referer header")
+                        return result
         result["notes"].append(f"Playlist failed (status={status}, is_hls={is_hls})")
         return result
 
@@ -232,6 +282,33 @@ def probe_stream(m3u8_url: str, origin: str = DEFAULT_ORIGIN) -> dict:
         "scheme": seg_scheme,
     }
     if s_status not in (200, 206) or not (is_ts or is_fmp4):
+        if referer:
+            r_headers = {
+                "User-Agent": DEFAULT_UA,
+                "Referer": referer,
+                "Origin": urllib.parse.urlparse(referer).scheme + "://" + urllib.parse.urlparse(referer).netloc,
+                "Range": "bytes=0-1023",
+                "Accept": "*/*",
+            }
+            rs_status, rs_headers, rs_final, rs_body = _open_url(next_url, r_headers, MAX_SEG_BYTES)
+            rs_is_ts = len(rs_body) > 0 and rs_body[0] == 0x47
+            rs_is_fmp4 = b"ftyp" in rs_body[:32] or b"moof" in rs_body[:32]
+            result["segment_with_referer"] = {
+                "status": rs_status,
+                "acao": _header_ci(rs_headers, "Access-Control-Allow-Origin"),
+                "bytes_read": len(rs_body),
+                "is_ts_sync_0x47": rs_is_ts,
+                "is_fmp4": rs_is_fmp4,
+            }
+            if rs_status in (200, 206) and (rs_is_ts or rs_is_fmp4):
+                if result["expiring_hints"]:
+                    result["verdict"] = "EXPIRING_TOKEN"
+                    result["notes"].append("Works with Referer but contains expiring/signed URL tokens")
+                else:
+                    result["verdict"] = "ANDROID_APK_WITH_REFERER"
+                    result["notes"].append(f"Blocked without Referer (HTTP {s_status}), works with Referer: {referer}")
+                    result["notes"].append("Browser/MSX must hide (apk_only: true); Android APK ExoPlayer can send Referer header")
+                return result
         result["notes"].append(f"Segment failed (status={s_status}, is_ts={is_ts}, is_fmp4={is_fmp4})")
         result["verdict"] = "BLOCKED"
         return result
@@ -352,6 +429,7 @@ def main():
     parser = argparse.ArgumentParser(description="OTTGEO VOD Source Probe & Profile Generator")
     parser.add_argument("--site", help="Candidate site URL to probe")
     parser.add_argument("--stream", help="HLS .m3u8 URL to probe (tests playlist + first segment)")
+    parser.add_argument("--referer", default="", help="Optional Referer URL to test if no-referrer segment returns 403")
     parser.add_argument("--origin", default=DEFAULT_ORIGIN, help=f"Origin header (default: {DEFAULT_ORIGIN})")
     parser.add_argument("--write-profile", help="Optional ASCII profile name to create (enabled: false)")
     parser.add_argument("--priority", type=int, default=2, help="Profile priority number (default: 2)")
@@ -375,7 +453,7 @@ def main():
             report["profile_created"] = path
 
     if args.stream:
-        report["stream"] = probe_stream(args.stream, origin=args.origin)
+        report["stream"] = probe_stream(args.stream, origin=args.origin, referer=args.referer)
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -407,6 +485,9 @@ def main():
         if st["segment"]:
             sg = st["segment"]
             print(f"  segment: status={sg.get('status')} cors_ok={sg.get('cors_ok')} ts_sync={sg.get('is_ts_sync_0x47')} fmp4={sg.get('is_fmp4')} bytes={sg.get('bytes_read')}")
+        if st.get("segment_with_referer"):
+            rs = st["segment_with_referer"]
+            print(f"  segment (with Referer): status={rs.get('status')} acao={rs.get('acao')!r} ts_sync={rs.get('is_ts_sync_0x47')} fmp4={rs.get('is_fmp4')} bytes={rs.get('bytes_read')}")
         if st["expiring_hints"]:
             print(f"  Expiring hints: {st['expiring_hints']}")
         for note in st["notes"]:

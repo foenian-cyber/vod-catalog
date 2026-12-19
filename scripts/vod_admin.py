@@ -2015,28 +2015,38 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </p>
 
     <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px; margin-bottom:14px;">
-      <label style="display:block; font-size:13px; font-weight:600; color:#7dd3fc; margin-bottom:6px;">1. საიტის შემოწმება (და სურვილისამებრ გამორთული პროფილის შექმნა)</label>
-      <div class="row-2" style="margin-bottom:8px;">
-        <input id="probeSiteUrl" placeholder="https://example-movies.com/">
-        <div style="display:flex; gap:8px;">
-          <input id="probeProfileName" placeholder="პროფილის სახელი (არასავალდებულო, მაგ: newsite)" style="flex:1;">
-          <input id="probeProfilePrio" type="number" min="2" max="99" value="2" style="width:72px;" title="პრიორიტეტი">
-        </div>
+      <label style="display:block; font-size:14px; font-weight:700; color:#7dd3fc; margin-bottom:6px;">საიტების სწრაფი შემოწმება (1 ან ბევრი ერთდროულად)</label>
+      <textarea id="probeBatchUrls" rows="4" placeholder="ჩასვი ლინკები (თითო ხაზზე თითო საიტი, მაქსიმუმ 30), მაგ:&#10;https://mykadri.ai/&#10;https://croconet.cam/&#10;https://kinogo.online/" style="width:100%; box-sizing:border-box; margin-bottom:8px; resize:vertical;"></textarea>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" id="probeBatchBtn" onclick="runProbeBatch()">შემოწმება</button>
+        <span id="probeBatchStatus" style="font-size:12px; color:var(--muted);"></span>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn btn-primary btn-sm" onclick="runProbeSite(false)">საიტის შემოწმება</button>
-        <button class="btn btn-ghost btn-sm" onclick="runProbeSite(true)">შემოწმება + პროფილის შაბლონი (enabled: false)</button>
-      </div>
-      <div id="probeSiteResult" style="margin-top:10px; font-size:13px;"></div>
+      <div id="probeBatchResults" style="margin-top:10px;"></div>
     </div>
 
-    <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+    <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px; margin-bottom:14px;">
       <label style="display:block; font-size:13px; font-weight:600; color:#86efac; margin-bottom:6px;">2. HLS სტრიმის (.m3u8 + პირველი .ts სეგმენტის) შემოწმება</label>
+      <div class="row-2" style="margin-bottom:8px;">
+        <input id="probeStreamUrl" placeholder="https://cdn.example.com/path/index.m3u8">
+        <input id="probeStreamReferer" placeholder="Referer (არასავალდებულო, მაგ: https://croconet.cam/)">
+      </div>
       <div style="display:flex; gap:8px;">
-        <input id="probeStreamUrl" placeholder="https://cdn.example.com/path/index.m3u8" style="flex:1;">
         <button class="btn btn-primary btn-sm" onclick="runProbeStream()">სტრიმის შემოწმება</button>
       </div>
       <div id="probeStreamResult" style="margin-top:10px; font-size:13px;"></div>
+    </div>
+
+    <div style="background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+        <label style="font-size:13px; font-weight:600; color:#fde047; margin:0;">3. წყაროების მართვა და 1-კლიკით შევსება (profiles/*.json)</label>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-ghost btn-sm" onclick="loadProfilesList()">↻ განახლება</button>
+          <button class="btn btn-ghost btn-sm hidden" id="profileSyncCancelBtn" style="color:#fca5a5;" onclick="cancelProfileSync()">■ გაჩერება</button>
+        </div>
+      </div>
+      <div id="profilesList"></div>
+      <div id="profileSyncStatus" style="margin-top:10px; font-size:12px; color:var(--muted);"></div>
+      <pre id="profileSyncLog" class="hidden" style="margin:8px 0 0 0; padding:10px; background:#020617; border:1px solid #1e293b; border-radius:8px; max-height:220px; overflow:auto; font-size:11px; color:#cbd5e1; white-space:pre-wrap; word-break:break-word;"></pre>
     </div>
   </div>
 </div>
@@ -2169,6 +2179,7 @@ function switchTab(name) {
   if (name === "list") renderList();
   if (name === "fulldb") loadFullDb(fullDbPage);
   if (name === "broken") pollBrokenStatus(true);
+  if (name === "probe") { loadProfilesList(); pollProfileSyncStatus(); }
 }
 
 function debouncedFullDbSearch() {
@@ -2858,36 +2869,159 @@ function _probeClear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
+async function runProbeBatch() {
+  const ta = document.getElementById("probeBatchUrls");
+  const btn = document.getElementById("probeBatchBtn");
+  const stEl = document.getElementById("probeBatchStatus");
+  const out = document.getElementById("probeBatchResults");
+  _probeClear(out);
+  const urls = (ta.value || "")
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (!urls.length) {
+    stEl.style.color = "#fca5a5";
+    stEl.textContent = "ჩასვი მინიმუმ 1 საიტის ლინკი.";
+    return;
+  }
+  btn.disabled = true;
+  stEl.style.color = "#fde047";
+  stEl.textContent = `მოწმდება ${urls.length} საიტი...`;
+  try {
+    const r = await api("/api/source/probe-batch", { urls });
+    const rows = r.results || [];
+    const good = rows.filter(x => x.status_key === "pass").length;
+    const apk = rows.filter(x => x.status_key === "apk").length;
+    const open = rows.filter(x => x.status_key === "open").length;
+    const bad = rows.filter(x => x.status_key === "blocked" || x.status_key === "error").length;
+    stEl.style.color = "#e2e8f0";
+    stEl.textContent = `დასრულდა: ${rows.length} საიტი | ✅ ${good} | 📱 ${apk} | ℹ ${open} | ❌ ${bad}`;
+
+    rows.forEach(item => {
+      const card = document.createElement("div");
+      card.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:10px; padding:9px 11px; margin-bottom:6px; background:#020617; border:1px solid #1e293b; border-radius:8px; flex-wrap:wrap;";
+      if (item.status_key === "pass") card.style.borderColor = "#10b981";
+      else if (item.status_key === "apk") card.style.borderColor = "#f59e0b";
+      else if (item.status_key === "blocked" || item.status_key === "error") card.style.borderColor = "#7f1d1d";
+
+      const left = document.createElement("div");
+      left.style.cssText = "min-width:220px; flex:1;";
+      const top = document.createElement("div");
+      top.style.cssText = "display:flex; align-items:center; gap:8px; flex-wrap:wrap;";
+      const badge = document.createElement("span");
+      badge.style.cssText = "font-size:12px; font-weight:700;";
+      badge.style.color = item.status_key === "pass" ? "#86efac" : (item.status_key === "apk" ? "#fde047" : (item.status_key === "open" ? "#7dd3fc" : "#fca5a5"));
+      badge.textContent = item.label || item.status_key;
+      const urlEl = document.createElement("span");
+      urlEl.style.cssText = "font-size:13px; font-weight:600; color:#e2e8f0;";
+      urlEl.textContent = item.final_url || item.url;
+      top.appendChild(badge);
+      top.appendChild(urlEl);
+
+      const meta = document.createElement("div");
+      meta.style.cssText = "font-size:11px; color:var(--muted); margin-top:3px;";
+      const parts = [];
+      if (item.is_dle_hint !== undefined) parts.push(item.is_dle_hint ? "DLE ✓" : "არა-DLE");
+      if (item.title) parts.push(item.title.slice(0, 60));
+      if (item.stream_verdict) parts.push("სტრიმი: " + item.stream_verdict);
+      if (item.error) parts.push(item.error);
+      meta.textContent = parts.join("  |  ");
+      left.appendChild(top);
+      left.appendChild(meta);
+
+      const right = document.createElement("div");
+      right.style.cssText = "display:flex; gap:6px; align-items:center;";
+      if (item.status_key !== "blocked" && item.status_key !== "error") {
+        const addBtn = document.createElement("button");
+        addBtn.className = "btn btn-ghost btn-sm";
+        addBtn.textContent = "+ პროფილი";
+        addBtn.onclick = async () => {
+          addBtn.disabled = true;
+          try {
+            const nameGuess = (item.slug || "site").replace(/[^a-z0-9_-]/g, "");
+            const pr = await api("/api/source/probe-site", {
+              url: item.final_url || item.url,
+              write_profile: nameGuess,
+              priority: 2,
+            });
+            if (pr.profile_created) {
+              addBtn.textContent = "დამატებულია ✓";
+              loadProfilesList();
+            } else {
+              addBtn.textContent = pr.profile_error || "შეცდომა";
+            }
+          } catch (e) {
+            addBtn.textContent = "შეცდომა";
+          }
+        };
+        right.appendChild(addBtn);
+      }
+      card.appendChild(left);
+      card.appendChild(right);
+      out.appendChild(card);
+    });
+  } catch (e) {
+    stEl.style.color = "#fca5a5";
+    stEl.textContent = "შეცდომა: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function runProbeSite(createProfile) {
   const url = document.getElementById("probeSiteUrl").value.trim();
   const out = document.getElementById("probeSiteResult");
+  const banner = document.getElementById("probeSiteVerdict");
   _probeClear(out);
-  if (!url) { _probeAddLine(out, "ჩაწერე საიტის URL.", "#fca5a5"); return; }
-  const payload = { url };
+  if (banner) { banner.classList.add("hidden"); banner.textContent = ""; }
+  if (!url) { _probeAddLine(out, "ჩაწერე საიტის ლინკი.", "#fca5a5"); return; }
+  const payload = { url, auto_stream: true };
   if (createProfile) {
     const pname = document.getElementById("probeProfileName").value.trim();
-    if (!pname) { _probeAddLine(out, "შაბლონისთვის ჩაწერე პროფილის ASCII სახელი (მაგ: newsite).", "#fca5a5"); return; }
+    if (!pname) { _probeAddLine(out, "ჩაწერე პროფილის მოკლე სახელი (მაგ: newsite).", "#fca5a5"); return; }
     payload.write_profile = pname;
     payload.priority = parseInt(document.getElementById("probeProfilePrio").value || "2", 10) || 2;
   }
-  _probeAddLine(out, "მოწმდება...", "var(--muted)");
+  _probeAddLine(out, "მოწმდება საიტი და ვიდეო სტრიმი...", "var(--muted)");
   try {
     const r = await api("/api/source/probe-site", payload);
     _probeClear(out);
     const s = r.site || {};
-    _probeAddLine(out, `URL: ${s.final_url || url} | HTTP: ${s.status} | Server: ${s.server || "-"}`, "#e2e8f0");
-    if (s.title) _probeAddLine(out, `სათაური: ${s.title}`, "var(--muted)");
-    if (s.gated_by_challenge) {
-      _probeAddLine(out, `BLOCKED — Anti-bot challenge (cf-mitigated=${s.cf_mitigated || "-"}, tokens=${(s.challenge_tokens || []).join(", ")})`, "#fca5a5");
-      if (r.profile_error) _probeAddLine(out, r.profile_error, "#fde047");
-    } else {
-      _probeAddLine(out, `OK — ღია გვერდი | DLE: ${s.is_dle_hint ? "დიახ" : "არა"} | კატეგორიები: ${(s.sample_categories || []).length} | პოსტები: ${(s.sample_posts || []).length}`, "#86efac");
-      if ((s.sample_categories || []).length) _probeAddLine(out, `კატეგორიები: ${s.sample_categories.slice(0, 5).join(", ")}`, "var(--muted)");
-      if ((s.iframe_srcs || []).length) _probeAddLine(out, `Iframes: ${s.iframe_srcs.slice(0, 3).join(", ")}`, "#fde047");
-      if ((s.inline_m3u8 || []).length) _probeAddLine(out, `Inline m3u8: ${s.inline_m3u8.slice(0, 3).join(", ")}`, "#7dd3fc");
-      if (r.profile_created) _probeAddLine(out, `შეიქმნა გამორთული პროფილი: ${r.profile_created}`, "#86efac");
-      if (r.profile_error) _probeAddLine(out, r.profile_error, "#fca5a5");
+    const auto = r.auto_stream || null;
+    if (banner) {
+      banner.classList.remove("hidden");
+      if (s.gated_by_challenge) {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(225,29,72,0.18); border:1px solid #e11d48; color:#fda4af;";
+        banner.textContent = "❌ არ გამოდგება — საიტს აქვს Cloudflare anti-bot დაცვა";
+      } else if (auto && (auto.verdict === "PASS" || auto.verdict === "PASS_MIXED_CONTENT_APK")) {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(16,185,129,0.16); border:1px solid #10b981; color:#86efac;";
+        banner.textContent = "✅ გამოდგება — ვიდეო სტრიმი მუშაობს!";
+      } else if (auto && (auto.verdict === "ANDROID_APK_WITH_REFERER" || auto.verdict === "ANDROID_APK_ONLY")) {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(245,158,11,0.16); border:1px solid #f59e0b; color:#fde047;";
+        banner.textContent = "📱 გამოდგება მხოლოდ Android APK-ზე (Web/Smart TV ბრაუზერში დაბლოკილია)";
+      } else if (auto && auto.verdict === "EXPIRING_TOKEN") {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(245,158,11,0.16); border:1px solid #f59e0b; color:#fde047;";
+        banner.textContent = "⚠ დროებითი ტოკენი — სტატიკურად ბაზაში ვერ შეინახება";
+      } else if (auto && auto.verdict === "BLOCKED") {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(225,29,72,0.18); border:1px solid #e11d48; color:#fda4af;";
+        banner.textContent = "❌ არ გამოდგება — ვიდეო სეგმენტი დაბლოკილია";
+      } else {
+        banner.style.cssText = "margin-top:10px; padding:10px 12px; border-radius:8px; font-size:14px; font-weight:700; background:rgba(56,189,248,0.14); border:1px solid #38bdf8; color:#7dd3fc;";
+        banner.textContent = "ℹ საიტი ღიაა — ვიდეოს შესამოწმებლად ჩასვი 1 ფილმის .m3u8 ქვემოთ";
+      }
     }
+    if (s.title) _probeAddLine(out, `სათაური: ${s.title}`, "var(--muted)");
+    if (!s.gated_by_challenge) {
+      _probeAddLine(out, `სტრუქტურა: ${s.is_dle_hint ? "DLE (თავსებადია build_vod.py-სთან)" : "არა-DLE (სჭირდება ცალკე ადაპტერი)"} | კატეგორიები: ${(s.sample_categories || []).length}`, "var(--muted)");
+    }
+    if (auto && auto.url) {
+      _probeAddLine(out, `ავტო-შემოწმებული სტრიმი: ${auto.url} → ${auto.verdict}`, "var(--muted)");
+    }
+    if (r.profile_created) {
+      _probeAddLine(out, `შეიქმნა გამორთული პროფილი: ${r.profile_created}`, "#86efac");
+      loadProfilesList();
+    }
+    if (r.profile_error) _probeAddLine(out, r.profile_error, "#fca5a5");
   } catch (e) {
     _probeClear(out);
     _probeAddLine(out, `შეცდომა: ${e.message}`, "#fca5a5");
@@ -2896,12 +3030,13 @@ async function runProbeSite(createProfile) {
 
 async function runProbeStream() {
   const url = document.getElementById("probeStreamUrl").value.trim();
+  const referer = document.getElementById("probeStreamReferer").value.trim();
   const out = document.getElementById("probeStreamResult");
   _probeClear(out);
   if (!url) { _probeAddLine(out, "ჩაწერე .m3u8 URL.", "#fca5a5"); return; }
   _probeAddLine(out, "მოწმდება .m3u8 და პირველი .ts სეგმენტი...", "var(--muted)");
   try {
-    const r = await api("/api/source/probe-stream", { url });
+    const r = await api("/api/source/probe-stream", { url, referer });
     _probeClear(out);
     const st = r.stream || {};
     const v = st.verdict || "BLOCKED";
@@ -2911,7 +3046,11 @@ async function runProbeStream() {
     _probeAddLine(out, `m3u8: HTTP ${m.status} | CORS: ${m.cors_ok ? "OK" : "NO"} | ACAO: ${m.acao || "-"}`, "#e2e8f0");
     const sg = st.segment || {};
     if (sg.status !== undefined) {
-      _probeAddLine(out, `segment: HTTP ${sg.status} | CORS: ${sg.cors_ok ? "OK" : "NO"} | TS(0x47): ${sg.is_ts_sync_0x47 ? "OK" : "NO"} | fMP4: ${sg.is_fmp4 ? "OK" : "NO"} | ${sg.bytes_read || 0} B`, "#e2e8f0");
+      _probeAddLine(out, `segment (no-referrer): HTTP ${sg.status} | CORS: ${sg.cors_ok ? "OK" : "NO"} | TS(0x47): ${sg.is_ts_sync_0x47 ? "OK" : "NO"} | fMP4: ${sg.is_fmp4 ? "OK" : "NO"} | ${sg.bytes_read || 0} B`, "#e2e8f0");
+    }
+    const rs = st.segment_with_referer || {};
+    if (rs.status !== undefined) {
+      _probeAddLine(out, `segment (with Referer): HTTP ${rs.status} | ACAO: ${rs.acao || "-"} | TS(0x47): ${rs.is_ts_sync_0x47 ? "OK" : "NO"} | fMP4: ${rs.is_fmp4 ? "OK" : "NO"} | ${rs.bytes_read || 0} B`, "#86efac");
     }
     if ((st.expiring_hints || []).length) {
       _probeAddLine(out, `დროებითი ტოკენის ნიშნები: ${st.expiring_hints.join(", ")}`, "#fde047");
@@ -2923,11 +3062,330 @@ async function runProbeStream() {
   }
 }
 
+let profileSyncTimer = null;
+
+async function loadProfilesList() {
+  const box = document.getElementById("profilesList");
+  if (!box) return;
+  _probeClear(box);
+  try {
+    const r = await apiGet("/api/profiles");
+    const rows = r.profiles || [];
+    if (!rows.length) {
+      _probeAddLine(box, "profiles/ საქაღალდეში პროფილები ვერ მოიძებნა.", "var(--muted)");
+      return;
+    }
+    rows.forEach(p => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; margin-bottom:6px; background:#020617; border:1px solid #1e293b; border-radius:8px; flex-wrap:wrap;";
+      const info = document.createElement("div");
+      info.style.cssText = "font-size:12px; min-width:220px;";
+      const title = document.createElement("div");
+      title.style.fontWeight = "600";
+      title.style.color = p.enabled ? "#e2e8f0" : "var(--muted)";
+      title.textContent = `${p.file}  (${p.name || "-"})` + (p.manual ? " [manual]" : "");
+      const meta = document.createElement("div");
+      meta.style.color = "var(--muted)";
+      meta.textContent = `${p.base_url || p.docs_dir || "-"} | პრიორიტეტი: ${p.priority} | სტატუსი: ${p.enabled ? "ჩართული" : "გამორთული"}`;
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex; gap:6px; align-items:center;";
+      if (!p.manual) {
+        const togBtn = document.createElement("button");
+        togBtn.className = "btn btn-ghost btn-sm";
+        togBtn.textContent = p.enabled ? "გამორთვა" : "ჩართვა";
+        togBtn.onclick = () => toggleProfileEnabled(p.file, !p.enabled);
+        actions.appendChild(togBtn);
+
+        const syncBtn = document.createElement("button");
+        syncBtn.className = "btn btn-primary btn-sm";
+        syncBtn.textContent = "შევსება (Import)";
+        syncBtn.disabled = !p.enabled;
+        syncBtn.onclick = () => startProfileSync(p.file);
+        actions.appendChild(syncBtn);
+      }
+      row.appendChild(info);
+      row.appendChild(actions);
+      box.appendChild(row);
+    });
+  } catch (e) {
+    _probeAddLine(box, `შეცდომა: ${e.message}`, "#fca5a5");
+  }
+}
+
+async function apiGet(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+async function toggleProfileEnabled(file, enabled) {
+  try {
+    await api("/api/profiles/toggle", { file, enabled });
+    loadProfilesList();
+  } catch (e) {
+    const st = document.getElementById("profileSyncStatus");
+    if (st) { st.style.color = "#fca5a5"; st.textContent = "შეცდომა: " + e.message; }
+  }
+}
+
+async function startProfileSync(file) {
+  const st = document.getElementById("profileSyncStatus");
+  if (st) { st.style.color = "#fde047"; st.textContent = `იწყება შევსება: ${file}...`; }
+  try {
+    await api("/api/profiles/sync", { file });
+    pollProfileSyncStatus();
+  } catch (e) {
+    if (st) { st.style.color = "#fca5a5"; st.textContent = "შეცდომა: " + e.message; }
+  }
+}
+
+async function cancelProfileSync() {
+  try { await api("/api/profiles/sync-cancel", {}); } catch (_) {}
+}
+
+async function pollProfileSyncStatus() {
+  clearTimeout(profileSyncTimer);
+  const st = document.getElementById("profileSyncStatus");
+  const logEl = document.getElementById("profileSyncLog");
+  const cancelBtn = document.getElementById("profileSyncCancelBtn");
+  try {
+    const r = await apiGet("/api/profiles/sync-status");
+    if (cancelBtn) cancelBtn.classList.toggle("hidden", !r.running);
+    if (st) {
+      if (r.running) {
+        st.style.color = "#fde047";
+        st.textContent = `მიმდინარეობს: ${r.profile || "-"} (${r.step || "running"})...`;
+      } else if (r.profile) {
+        st.style.color = r.ok ? "#86efac" : "#fca5a5";
+        st.textContent = `დასრულდა: ${r.profile} | ${r.step || "-"} | exit=${r.exit_code}`;
+      } else {
+        st.style.color = "var(--muted)";
+        st.textContent = "არჩიე ჩართული პროფილი და დააჭირე „შევსება (Import)“ — გაეშვება build_vod.py → merge_catalogs.py (Drop Guard-ით).";
+      }
+    }
+    if (logEl) {
+      const lines = r.log_lines || [];
+      logEl.classList.toggle("hidden", !lines.length);
+      logEl.textContent = lines.join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    if (r.running) {
+      profileSyncTimer = setTimeout(pollProfileSyncStatus, 1500);
+    }
+  } catch (_) {}
+}
+
 loadCatalog();
 </script>
 </body>
 </html>
 """
+
+
+_PROFILE_FILE_RE = re.compile(r"^[A-Za-z0-9_-]+\.json$")
+
+
+def _safe_profile_path(filename: str) -> str:
+    fn = str(filename or "").strip()
+    if not _PROFILE_FILE_RE.match(fn):
+        raise ValueError("Invalid profile filename")
+    base = os.path.abspath(PROFILES_DIR)
+    full = os.path.abspath(os.path.join(base, fn))
+    if os.path.commonpath([base, full]) != base or not os.path.isfile(full):
+        raise ValueError("Profile not found")
+    return full
+
+
+def list_profiles() -> list:
+    out = []
+    if not os.path.isdir(PROFILES_DIR):
+        return out
+    for fn in sorted(os.listdir(PROFILES_DIR)):
+        if not _PROFILE_FILE_RE.match(fn):
+            continue
+        full = os.path.join(PROFILES_DIR, fn)
+        if not os.path.isfile(full):
+            continue
+        try:
+            with open(full, "r", encoding="utf-8-sig") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                continue
+        except Exception:
+            continue
+        dd = str(d.get("docs_dir") or "").strip()
+        out.append({
+            "file": fn,
+            "name": str(d.get("name") or fn),
+            "priority": int(d.get("priority") or 0),
+            "enabled": d.get("enabled", True) is not False,
+            "manual": d.get("manual", False) is True or str(d.get("name") or "").lower() == "manual",
+            "base_url": str(d.get("base_url") or ""),
+            "docs_dir": dd,
+        })
+    return out
+
+
+def toggle_profile_enabled(filename: str, enabled: bool) -> dict:
+    full = _safe_profile_path(filename)
+    with _DATA_LOCK:
+        with open(full, "r", encoding="utf-8-sig") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            raise ValueError("Invalid profile JSON")
+        if d.get("manual", False) is True or str(d.get("name") or "").lower() == "manual":
+            raise ValueError("Manual profile cannot be disabled")
+        d["enabled"] = bool(enabled)
+        tmp = full + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, full)
+    return {"ok": True, "file": filename, "enabled": bool(enabled)}
+
+
+class _ProfileSyncRunner:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._running = False
+        self._profile = ""
+        self._step = ""
+        self._ok = False
+        self._exit_code = None
+        self._logs = []
+        self._proc = None
+        self._cancelled = False
+
+    def _log(self, line: str):
+        with self._lock:
+            self._logs.append(line)
+            if len(self._logs) > 120:
+                self._logs = self._logs[-120:]
+
+    def get_status(self) -> dict:
+        with self._lock:
+            return {
+                "running": self._running,
+                "profile": self._profile,
+                "step": self._step,
+                "ok": self._ok,
+                "exit_code": self._exit_code,
+                "log_lines": list(self._logs),
+            }
+
+    def cancel(self) -> dict:
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        return {"ok": True}
+
+    def start(self, filename: str) -> dict:
+        full = _safe_profile_path(filename)
+        with open(full, "r", encoding="utf-8-sig") as f:
+            d = json.load(f)
+        if d.get("manual", False) is True or str(d.get("name") or "").lower() == "manual":
+            raise ValueError("Manual profile does not run build_vod.py")
+        if d.get("enabled", True) is False:
+            raise ValueError("Profile is disabled — enable it first")
+        dd = str(d.get("docs_dir") or "").strip().replace("\\", "/").strip("/")
+        if not dd or dd.lower() == "docs" or ".." in dd.split("/") or os.path.isabs(dd) or (len(dd) >= 2 and dd[1] == ":"):
+            raise ValueError("Unsafe or missing docs_dir in profile")
+        with self._lock:
+            if self._running:
+                raise ValueError("Another profile sync is already running")
+            self._running = True
+            self._cancelled = False
+            self._profile = filename
+            self._step = "build_vod.py"
+            self._ok = False
+            self._exit_code = None
+            self._logs = [f"[START] {filename}"]
+        t = threading.Thread(target=self._worker, args=(full,), daemon=True)
+        t.start()
+        return {"ok": True, "profile": filename}
+
+    def _run_step(self, cmd: list, env: dict) -> int:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=ROOT_DIR,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        with self._lock:
+            self._proc = proc
+        try:
+            if proc.stdout:
+                for line in proc.stdout:
+                    s = line.rstrip("\r\n")
+                    if s:
+                        self._log(s)
+            return proc.wait()
+        finally:
+            with self._lock:
+                self._proc = None
+
+    def _worker(self, profile_path: str):
+        try:
+            env = dict(os.environ)
+            env.pop("DOCS_DIR", None)
+            env.pop("STATE_FILE", None)
+            env.pop("BASE_URL", None)
+            env["SITE_CONFIG"] = profile_path
+            env["PYTHONUNBUFFERED"] = "1"
+            build_script = os.path.join(ROOT_DIR, "scripts", "build_vod.py")
+            merge_script = os.path.join(ROOT_DIR, "scripts", "merge_catalogs.py")
+            rc = self._run_step([sys.executable, "-u", build_script], env)
+            if self._cancelled:
+                self._finish(False, rc, "cancelled")
+                return
+            if rc != 0:
+                self._log(f"[WARN] build_vod.py exited with code {rc}")
+            with self._lock:
+                self._step = "merge_catalogs.py"
+            self._log("[MERGE] Running merge_catalogs.py (with Drop Guard)...")
+            m_env = dict(os.environ)
+            m_env.pop("SITE_CONFIG", None)
+            m_env["PYTHONUNBUFFERED"] = "1"
+            mrc = self._run_step([sys.executable, "-u", merge_script], m_env)
+            if self._cancelled:
+                self._finish(False, mrc, "cancelled")
+                return
+            if mrc == 2:
+                self._log("[ABORT] Drop Guard blocked publish — docs/ untouched.")
+                self._finish(False, mrc, "drop_guard_abort")
+                return
+            if mrc != 0:
+                self._log(f"[ERROR] merge_catalogs.py exited with code {mrc}")
+                self._finish(False, mrc, "merge_failed")
+                return
+            self._log("[OK] Sync and merge completed.")
+            self._finish(True, 0, "done")
+        except Exception as e:
+            self._log(f"[ERROR] {e}")
+            self._finish(False, 1, "error")
+
+    def _finish(self, ok: bool, rc: int, step: str):
+        with self._lock:
+            self._running = False
+            self._ok = ok
+            self._exit_code = rc
+            self._step = step
+            self._proc = None
+
+
+PROFILE_SYNC = _ProfileSyncRunner()
 
 
 class _PayloadTooLargeError(Exception):
@@ -3021,6 +3479,12 @@ class VodAdminHandler(BaseHTTPRequestHandler):
         if path == "/api/broken/status":
             self._send_json(200, BROKEN_SCANNER.get_status())
             return
+        if path == "/api/profiles":
+            self._send_json(200, {"ok": True, "profiles": list_profiles()})
+            return
+        if path == "/api/profiles/sync-status":
+            self._send_json(200, PROFILE_SYNC.get_status())
+            return
         self._send_json(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -3091,6 +3555,106 @@ class VodAdminHandler(BaseHTTPRequestHandler):
                 res = run_publish_to_git()
                 self._send_json(200, res)
                 return
+            if path == "/api/source/probe-batch":
+                scripts_dir = os.path.dirname(os.path.abspath(__file__))
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                import source_probe
+                raw_urls = data.get("urls") if isinstance(data.get("urls"), list) else []
+                clean_urls = []
+                seen_u = set()
+                for u in raw_urls:
+                    s = str(u or "").strip()
+                    if not s or s in seen_u:
+                        continue
+                    seen_u.add(s)
+                    clean_urls.append(s)
+                    if len(clean_urls) >= 30:
+                        break
+                if not clean_urls:
+                    raise ValueError("Missing urls")
+
+                def _check_one(target_url: str) -> dict:
+                    slug = ""
+                    try:
+                        host = (urlparse(target_url).hostname or "").lower().replace("www.", "")
+                        slug = re.sub(r"[^a-z0-9_-]", "", host.split(".")[0])[:24] or "site"
+                    except Exception:
+                        slug = "site"
+                    try:
+                        s = source_probe.probe_site(target_url)
+                    except Exception as ex:
+                        return {
+                            "url": target_url,
+                            "slug": slug,
+                            "status_key": "error",
+                            "label": "❌ შეცდომა",
+                            "error": str(ex)[:120],
+                        }
+                    if s.get("gated_by_challenge"):
+                        return {
+                            "url": target_url,
+                            "final_url": s.get("final_url"),
+                            "title": s.get("title"),
+                            "slug": slug,
+                            "status_key": "blocked",
+                            "label": "❌ Cloudflare / დაბლოკილია",
+                            "is_dle_hint": False,
+                        }
+                    if s.get("status") != 200:
+                        return {
+                            "url": target_url,
+                            "final_url": s.get("final_url"),
+                            "title": s.get("title"),
+                            "slug": slug,
+                            "status_key": "blocked",
+                            "label": f"❌ HTTP {s.get('status')}",
+                            "is_dle_hint": bool(s.get("is_dle_hint")),
+                        }
+                    st_verdict = ""
+                    status_key = "open"
+                    label = "ℹ ღიაა (სტრიმი ხელით)"
+                    inlines = s.get("inline_m3u8") or []
+                    if inlines:
+                        try:
+                            st = source_probe.probe_stream(
+                                inlines[0], origin=PLAYER_ORIGIN, referer=s.get("final_url") or target_url
+                            )
+                            st_verdict = st.get("verdict") or ""
+                            if st_verdict in ("PASS", "PASS_MIXED_CONTENT_APK"):
+                                status_key = "pass"
+                                label = "✅ გამოდგება (Web+APK)"
+                            elif st_verdict in ("ANDROID_APK_WITH_REFERER", "ANDROID_APK_ONLY"):
+                                status_key = "apk"
+                                label = "📱 მარტო APK"
+                            elif st_verdict == "EXPIRING_TOKEN":
+                                status_key = "apk"
+                                label = "⚠ დროებითი ტოკენი"
+                            elif st_verdict == "BLOCKED":
+                                status_key = "blocked"
+                                label = "❌ სტრიმი დაბლოკილია"
+                        except Exception:
+                            st_verdict = "ERR"
+                    return {
+                        "url": target_url,
+                        "final_url": s.get("final_url"),
+                        "title": s.get("title"),
+                        "slug": slug,
+                        "is_dle_hint": bool(s.get("is_dle_hint")),
+                        "stream_verdict": st_verdict,
+                        "status_key": status_key,
+                        "label": label,
+                    }
+
+                results = []
+                with ThreadPoolExecutor(max_workers=5) as ex:
+                    futs = [ex.submit(_check_one, u) for u in clean_urls]
+                    for fut in futs:
+                        results.append(fut.result())
+                order = {"pass": 0, "open": 1, "apk": 2, "blocked": 3, "error": 4}
+                results.sort(key=lambda r: (order.get(r.get("status_key"), 9), 0 if r.get("is_dle_hint") else 1))
+                self._send_json(200, {"ok": True, "results": results})
+                return
             if path == "/api/source/probe-site":
                 scripts_dir = os.path.dirname(os.path.abspath(__file__))
                 if scripts_dir not in sys.path:
@@ -3101,6 +3665,15 @@ class VodAdminHandler(BaseHTTPRequestHandler):
                     raise ValueError("Missing url")
                 site_info = source_probe.probe_site(url)
                 resp = {"ok": True, "site": site_info}
+                if data.get("auto_stream") and not site_info.get("gated_by_challenge"):
+                    inlines = site_info.get("inline_m3u8") or []
+                    if inlines:
+                        try:
+                            resp["auto_stream"] = source_probe.probe_stream(
+                                inlines[0], origin=PLAYER_ORIGIN, referer=site_info.get("final_url") or url
+                            )
+                        except Exception as se:
+                            resp["auto_stream_error"] = str(se)
                 wp = str(data.get("write_profile") or "").strip()
                 if wp:
                     if site_info.get("gated_by_challenge"):
@@ -3123,8 +3696,20 @@ class VodAdminHandler(BaseHTTPRequestHandler):
                 url = str(data.get("url") or "").strip()
                 if not url:
                     raise ValueError("Missing url")
-                st_info = source_probe.probe_stream(url, origin=PLAYER_ORIGIN)
+                referer = str(data.get("referer") or "").strip()
+                st_info = source_probe.probe_stream(url, origin=PLAYER_ORIGIN, referer=referer)
                 self._send_json(200, {"ok": True, "stream": st_info})
+                return
+            if path == "/api/profiles/toggle":
+                res = toggle_profile_enabled(data.get("file") or "", bool(data.get("enabled", False)))
+                self._send_json(200, res)
+                return
+            if path == "/api/profiles/sync":
+                res = PROFILE_SYNC.start(data.get("file") or "")
+                self._send_json(200, res)
+                return
+            if path == "/api/profiles/sync-cancel":
+                self._send_json(200, PROFILE_SYNC.cancel())
                 return
             self._send_json(404, {"error": "Not found"})
         except _PayloadTooLargeError as pe:

@@ -320,6 +320,11 @@ def _extract_stream_list(item: dict, source_name: str) -> list:
             "source": source_name,
             "cors": bool(item.get("cors", False)),
         }
+        p_ref = (item.get("referer") or "").strip()
+        if p_ref and _is_https_url(p_ref):
+            entry["referer"] = p_ref
+        if item.get("apk_only"):
+            entry["apk_only"] = True
         seen[primary] = entry
         out.append(entry)
     for tr in (item.get("streams") or []):
@@ -329,9 +334,15 @@ def _extract_stream_list(item: dict, source_name: str) -> list:
         if not _is_https_url(u):
             continue
         tr_cors = bool(tr.get("cors", item.get("cors", False)))
+        tr_ref = (tr.get("referer") or item.get("referer") or "").strip()
+        tr_apk = bool(tr.get("apk_only", item.get("apk_only", False)))
         if u in seen:
             if tr_cors:
                 seen[u]["cors"] = True
+            if tr_ref and _is_https_url(tr_ref) and "referer" not in seen[u]:
+                seen[u]["referer"] = tr_ref
+            if tr_apk:
+                seen[u]["apk_only"] = True
             continue
         entry = {
             "lang": str(tr.get("lang") or "GEO"),
@@ -340,6 +351,10 @@ def _extract_stream_list(item: dict, source_name: str) -> list:
             "source": str(tr.get("source") or source_name),
             "cors": tr_cors,
         }
+        if tr_ref and _is_https_url(tr_ref):
+            entry["referer"] = tr_ref
+        if tr_apk:
+            entry["apk_only"] = True
         seen[u] = entry
         out.append(entry)
     return out
@@ -356,9 +371,15 @@ def _finalize_movie_streams(rec: dict, combined_streams: list):
         if not _is_https_url(u):
             continue
         st_cors = bool(st.get("cors", False))
+        st_ref = (st.get("referer") or "").strip()
+        st_apk = bool(st.get("apk_only", False))
         if u in by_url:
             if st_cors:
                 by_url[u]["cors"] = True
+            if st_ref and _is_https_url(st_ref) and "referer" not in by_url[u]:
+                by_url[u]["referer"] = st_ref
+            if st_apk:
+                by_url[u]["apk_only"] = True
             continue
         copy_st = {
             "lang": str(st.get("lang") or "GEO"),
@@ -367,11 +388,15 @@ def _finalize_movie_streams(rec: dict, combined_streams: list):
             "source": str(st.get("source") or ""),
             "cors": st_cors,
         }
+        if st_ref and _is_https_url(st_ref):
+            copy_st["referer"] = st_ref
+        if st_apk:
+            copy_st["apk_only"] = True
         by_url[u] = copy_st
         deduped.append(copy_st)
 
-    # Stable sort: CORS-enabled streams first, preserving source priority order within each tier
-    deduped.sort(key=lambda s: (0 if s.get("cors") else 1))
+    # Stable sort: open CORS streams first, then non-apk_only, preserving source priority
+    deduped.sort(key=lambda s: (0 if (s.get("cors") and not s.get("apk_only")) else 1, 0 if s.get("cors") else 1))
     capped = deduped[:MAX_MIRRORS]
     for idx, st in enumerate(capped):
         st["label"] = "ქართული" if idx == 0 else f"სერვერი {idx + 1}"
@@ -380,6 +405,14 @@ def _finalize_movie_streams(rec: dict, combined_streams: list):
     if capped:
         rec["stream_url"] = capped[0]["url"]
         rec["cors"] = bool(capped[0].get("cors", False))
+        if capped[0].get("referer"):
+            rec["referer"] = capped[0]["referer"]
+        elif "referer" in rec:
+            rec.pop("referer", None)
+        if capped[0].get("apk_only"):
+            rec["apk_only"] = True
+        elif "apk_only" in rec:
+            rec.pop("apk_only", None)
 
 
 def _merge_movie_records(existing: dict, incoming: dict, source_name: str):
@@ -525,15 +558,30 @@ def merge_all_catalogs(profiles_dir: str = PROFILES_DIR, output_dir: str = OUTPU
 
     ex_movies, ex_series, ex_hash, shards_intact = _read_existing_output_stats(out_dir)
 
+    # Load optional manual hidden_ids.json blocklist (managed by vod_admin.py)
+    hidden_ids = set()
+    hidden_path = os.path.join("raw_sources", "manual", "hidden_ids.json")
+    if os.path.exists(hidden_path):
+        try:
+            with open(hidden_path, "r", encoding="utf-8-sig") as hf:
+                hdata = json.load(hf)
+            if isinstance(hdata, list):
+                hidden_ids = {str(x).strip() for x in hdata if str(x).strip()}
+        except Exception as exc:
+            print(f"[WARN] Could not read {hidden_path}: {exc}", flush=True)
+
     merged_movies = []
     movie_key_to_idx = {}
+    movie_id_to_idx = {}
     title_only_to_indices = {}
     merged_series = []
     series_key_to_idx = {}
+    series_id_to_idx = {}
 
     for prof in profiles:
         src_name = prof["name"]
         src_dir = prof["docs_dir"]
+        is_manual_prof = bool(prof.get("manual")) or src_name.lower() == "manual"
         if os.path.normpath(src_dir) == os.path.normpath(out_dir):
             print(
                 f"[WARN] Profile '{src_name}' docs_dir equals OUTPUT_DIR ({out_dir}) — skipping to avoid self-overwrite",
@@ -552,11 +600,26 @@ def merge_all_catalogs(profiles_dir: str = PROFILES_DIR, output_dir: str = OUTPU
             title_keys = _movie_title_keys(m)
             if not keys:
                 continue
-            match_idx = _find_movie_match(
-                m, keys, title_keys, movie_key_to_idx, title_only_to_indices, merged_movies
-            )
+            cand_id = _stable_id("mov", keys[0], m.get("id") or "")
+            raw_id = str(m.get("id") or "").strip()
+            if (raw_id and raw_id in hidden_ids) or cand_id in hidden_ids:
+                continue
+            match_idx = movie_id_to_idx.get(raw_id) if raw_id else None
+            if match_idx is None:
+                match_idx = movie_id_to_idx.get(cand_id)
+            if match_idx is None:
+                match_idx = _find_movie_match(
+                    m, keys, title_keys, movie_key_to_idx, title_only_to_indices, merged_movies
+                )
             if match_idx is not None:
                 _merge_movie_records(merged_movies[match_idx], m, src_name)
+                if is_manual_prof or m.get("manual"):
+                    merged_movies[match_idx]["manual"] = True
+                if m.get("updated_at") and (m.get("updated_at") > (merged_movies[match_idx].get("updated_at") or "")):
+                    merged_movies[match_idx]["updated_at"] = m.get("updated_at")
+                if raw_id:
+                    movie_id_to_idx.setdefault(raw_id, match_idx)
+                movie_id_to_idx.setdefault(cand_id, match_idx)
                 for k in _movie_keys(merged_movies[match_idx]) + keys:
                     movie_key_to_idx.setdefault(k, match_idx)
                 for tk in title_keys:
@@ -567,11 +630,16 @@ def merge_all_catalogs(profiles_dir: str = PROFILES_DIR, output_dir: str = OUTPU
             else:
                 rec = dict(m)
                 rec["type"] = "movie"
-                rec["id"] = _stable_id("mov", keys[0], rec.get("id") or "")
+                rec["id"] = cand_id
                 rec["category"] = (rec.get("category") or "movies").strip().lower()
+                if is_manual_prof or m.get("manual"):
+                    rec["manual"] = True
                 _finalize_movie_streams(rec, _extract_stream_list(rec, src_name))
                 idx = len(merged_movies)
                 merged_movies.append(rec)
+                movie_id_to_idx[cand_id] = idx
+                if raw_id:
+                    movie_id_to_idx[raw_id] = idx
                 for k in keys:
                     movie_key_to_idx[k] = idx
                 for tk in title_keys:
@@ -582,27 +650,46 @@ def merge_all_catalogs(profiles_dir: str = PROFILES_DIR, output_dir: str = OUTPU
             keys = _series_keys(s)
             if not keys:
                 continue
+            cand_id = _stable_id("ser", keys[0], s.get("id") or "")
+            raw_id = str(s.get("id") or "").strip()
+            if (raw_id and raw_id in hidden_ids) or cand_id in hidden_ids:
+                continue
             clean_seasons = _sort_seasons(s.get("seasons") or {})
             if not clean_seasons:
                 continue
-            match_idx = None
-            for k in keys:
-                if k in series_key_to_idx:
-                    match_idx = series_key_to_idx[k]
-                    break
+            match_idx = series_id_to_idx.get(raw_id) if raw_id else None
+            if match_idx is None:
+                match_idx = series_id_to_idx.get(cand_id)
+            if match_idx is None:
+                for k in keys:
+                    if k in series_key_to_idx:
+                        match_idx = series_key_to_idx[k]
+                        break
             if match_idx is not None:
                 _merge_series_records(merged_series[match_idx], s)
+                if is_manual_prof or s.get("manual"):
+                    merged_series[match_idx]["manual"] = True
+                if s.get("updated_at") and (s.get("updated_at") > (merged_series[match_idx].get("updated_at") or "")):
+                    merged_series[match_idx]["updated_at"] = s.get("updated_at")
+                if raw_id:
+                    series_id_to_idx.setdefault(raw_id, match_idx)
+                series_id_to_idx.setdefault(cand_id, match_idx)
                 for k in keys:
                     series_key_to_idx.setdefault(k, match_idx)
                 merged_s += 1
             else:
                 rec = dict(s)
                 rec["type"] = "series"
-                rec["id"] = _stable_id("ser", keys[0], rec.get("id") or "")
+                rec["id"] = cand_id
                 rec["category"] = (rec.get("category") or "series").strip().lower()
+                if is_manual_prof or s.get("manual"):
+                    rec["manual"] = True
                 rec["seasons"] = clean_seasons
                 idx = len(merged_series)
                 merged_series.append(rec)
+                series_id_to_idx[cand_id] = idx
+                if raw_id:
+                    series_id_to_idx[raw_id] = idx
                 for k in keys:
                     series_key_to_idx[k] = idx
                 added_s += 1
@@ -614,7 +701,7 @@ def merge_all_catalogs(profiles_dir: str = PROFILES_DIR, output_dir: str = OUTPU
         )
 
     # Sort newest additions first (preserving stable order when added_at is absent)
-    merged_movies.sort(key=lambda m: (m.get("added_at") or ""), reverse=True)
+    merged_movies.sort(key=lambda m: (m.get("updated_at") or m.get("added_at") or ""), reverse=True)
     merged_movies = merged_movies[:MAX_MOVIES]
 
     # Drop Guard: abort before touching out_dir if catalog unexpectedly shrank or emptied
