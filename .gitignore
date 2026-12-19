@@ -1,9 +1,6 @@
-
 raw_sources/
-
 *.log
 logs/
-raw_sources/
 profiles/
 docs/*.tmp
 docs/*_state.json
