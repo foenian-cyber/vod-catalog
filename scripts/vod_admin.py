@@ -3344,6 +3344,8 @@ class _ProfileSyncRunner:
             env.pop("BASE_URL", None)
             env["SITE_CONFIG"] = profile_path
             env["PYTHONUNBUFFERED"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUTF8"] = "1"
             build_script = os.path.join(ROOT_DIR, "scripts", "build_vod.py")
             merge_script = os.path.join(ROOT_DIR, "scripts", "merge_catalogs.py")
             rc = self._run_step([sys.executable, "-u", build_script], env)
@@ -3358,6 +3360,8 @@ class _ProfileSyncRunner:
             m_env = dict(os.environ)
             m_env.pop("SITE_CONFIG", None)
             m_env["PYTHONUNBUFFERED"] = "1"
+            m_env["PYTHONIOENCODING"] = "utf-8"
+            m_env["PYTHONUTF8"] = "1"
             mrc = self._run_step([sys.executable, "-u", merge_script], m_env)
             if self._cancelled:
                 self._finish(False, mrc, "cancelled")
